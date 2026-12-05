@@ -144,18 +144,30 @@
     {% for line in lines %}
       <tr{% if forloop.counter|divisibleby:2 %} class="alt"{% endif %}>
         <td class="c">{{ line.position }}</td>
-        <td>{{ line.description }}</td>
-        <td class="c">{{ line.hsn_code }}</td>
-        <td class="r">{{ line.quantity_display }}&nbsp;{{ line.uqc }}</td>
-        <td class="r">{{ line.unit_price }}</td>
-        <td class="r">{% if line.discount %}{{ line.discount }}{% else %}&ndash;{% endif %}</td>
-        <td class="r">{{ line.taxable_value }}</td>
-        <td class="r">{{ line.gst_rate|floatformat:"-2" }}%</td>
-        {% if invoice.is_intra_state %}
-          <td class="r">{{ line.cgst }}</td>
-          <td class="r">{{ line.sgst }}</td>
+        {% if line.kind == 'charge' %}
+          {# Charges are taxed with the goods (composite supply); their GST is in the totals and HSN summary. #}
+          <td>{{ line.description }}<br><span class="muted" style="font-size:7px;">GST included in totals</span></td>
+          <td class="c">&ndash;</td>
+          <td class="r">&ndash;</td>
+          <td class="r">{{ line.total }}</td>
+          <td class="r">&ndash;</td>
+          <td class="r">&ndash;</td>
+          <td class="r">&ndash;</td>
+          {% if invoice.is_intra_state %}<td class="r">&ndash;</td><td class="r">&ndash;</td>{% else %}<td class="r">&ndash;</td>{% endif %}
         {% else %}
-          <td class="r">{{ line.igst }}</td>
+          <td>{{ line.description }}</td>
+          <td class="c">{{ line.hsn_code }}</td>
+          <td class="r">{{ line.quantity_display }}&nbsp;{{ line.uqc }}</td>
+          <td class="r">{{ line.unit_price }}</td>
+          <td class="r">{% if line.discount %}{{ line.discount }}{% else %}&ndash;{% endif %}</td>
+          <td class="r">{{ line.taxable_value }}</td>
+          <td class="r">{{ line.gst_rate|floatformat:"-2" }}%</td>
+          {% if invoice.is_intra_state %}
+            <td class="r">{{ line.cgst }}</td>
+            <td class="r">{{ line.sgst }}</td>
+          {% else %}
+            <td class="r">{{ line.igst }}</td>
+          {% endif %}
         {% endif %}
         <td class="r b">{{ line.total }}</td>
       </tr>
