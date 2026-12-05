@@ -23,7 +23,7 @@
       <div><dt>Net SGST</dt><dd>{{ t.sgst|rupees }}</dd></div>
       <div class="totals__grand"><dt>Net GST</dt><dd>{{ t.tax|rupees }}</dd></div>
     </dl>
-    <p class="card__note">Built from issued invoices and credit notes only. The Excel file has one sheet per GSTR-1 table (b2b, b2cs, cdnr, hsn, docs). Credit notes to unregistered buyers are already netted into b2cs.</p>
+    <p class="card__note">Built from issued invoices and credit notes only. The Excel file has one sheet per GSTR-1 table (b2b, b2cl, b2cs, cdnr, cdnur, hsn, docs). Unregistered inter-state invoices over ₹1 lakh go to b2cl; other credit notes to unregistered buyers are already netted into b2cs.</p>
   </section>
   {% endwith %}
 

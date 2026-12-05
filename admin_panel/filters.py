@@ -315,6 +315,29 @@ class ExpiryFilter(BaseFilter):
         }
 
 
+class MissingInvoiceFilter(BaseFilter):
+    """Orders that GST says should have a tax invoice by now but do not."""
+
+    def apply(self, queryset: QuerySet, params) -> QuerySet:
+        if self.raw_value(params) != 'missing':
+            return queryset
+        from invoicing.services import orders_missing_invoice
+        return queryset.filter(pk__in=orders_missing_invoice().values('pk'))
+
+    def context(self, params) -> dict:
+        current = self.raw_value(params)
+        return {
+            'template': self.template,
+            'param': self.param,
+            'label': self.label,
+            'options': [
+                FilterOption('', 'All', current != 'missing'),
+                FilterOption('missing', 'Missing invoice', current == 'missing'),
+            ],
+            'value': current,
+        }
+
+
 def build_search_q(term: str, search_fields: Sequence[str]) -> Q:
     """OR ``icontains`` across ``search_fields`` for every whitespace token.
 

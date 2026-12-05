@@ -21,3 +21,22 @@ def build_invoice_pdf(self, invoice_id):
     except Exception as exc:
         logger.exception('PDF build failed for invoice %s', invoice_id)
         raise self.retry(exc=exc, countdown=30 * (2 ** self.request.retries))
+
+
+@shared_task
+def issue_missing_invoices(limit=200):
+    """
+    Hourly safety net: issue every website invoice that is due but missing.
+
+    The on-commit hook normally issues them; this catches the ones it could
+    not (broker or database hiccup, an address state fixed later).
+    """
+    from .services import orders_missing_invoice, sync_order_documents
+
+    issued = 0
+    for order in orders_missing_invoice().select_related('user', 'address')[:limit]:
+        if sync_order_documents(order) is not None:
+            issued += 1
+    if issued:
+        logger.info('Issued %s missing invoices', issued)
+    return issued

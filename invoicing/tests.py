@@ -200,7 +200,7 @@ class WebsiteOrderInvoiceTests(InvoiceFixtureMixin, TestCase):
 
     def test_old_orders_are_left_alone(self):
         order = self.make_order(payment_status='paid')
-        Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(days=30))
+        Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(days=40))
         order.refresh_from_db()
         self.assertIsNone(issue_order_invoice(order))
         self.assertIsNotNone(issue_order_invoice(order, manual=True))
@@ -448,3 +448,123 @@ class PanelBillingTests(InvoiceFixtureMixin, TestCase):
         self.assertEqual(self.client.get(reverse('admin_panel:gst_report')).status_code, 403)
         self.assertEqual(self.client.post(reverse('admin_panel:offline_order_invoice', args=[offline.pk])).status_code, 403)
         self.assertEqual(self.client.get(reverse('admin_panel:offline_order_add')).status_code, 403)
+
+
+class ReviewFixTests(InvoiceFixtureMixin, TestCase):
+    """Behaviour added after the independent review."""
+
+    def make_txn(self, order, status='pending'):
+        from transactions.models import TransactionLog
+        return TransactionLog.objects.create(
+            user=self.user, order=order, payment_method='cashfree', amount=order.final_amount,
+            status=status, transaction_order_id=f'NP-T-{order.pk}',
+        )
+
+    def webhook(self):
+        from transactions.cashfree_webhook import CashfreeWebhookView
+        return CashfreeWebhookView()
+
+    def success_payload(self, txn, amount):
+        return {'order': {'order_id': txn.transaction_order_id, 'order_amount': str(amount)},
+                'payment': {'payment_amount': str(amount), 'cf_payment_id': '1', 'payment_group': 'upi'}}
+
+    def test_paise_rounding_is_not_an_amount_mismatch(self):
+        order = self.make_order()
+        txn = self.make_txn(order)
+        self.webhook()._handle_payment_success(self.success_payload(txn, order.final_amount + D('0.40')))
+        txn.refresh_from_db()
+        self.assertEqual(txn.status, 'success')
+
+    def test_real_amount_mismatch_is_not_marked_paid(self):
+        order = self.make_order()
+        txn = self.make_txn(order)
+        self.webhook()._handle_payment_success(self.success_payload(txn, order.final_amount - D('100')))
+        txn.refresh_from_db()
+        self.assertNotEqual(txn.status, 'success')
+        self.assertTrue(txn.error_message.startswith('Amount mismatch'))
+
+    def test_late_failure_after_success_is_ignored(self):
+        order = self.make_order()
+        txn = self.make_txn(order, status='success')
+        self.webhook()._handle_payment_failed(
+            {'order': {'order_id': txn.transaction_order_id}, 'payment': {'payment_message': 'declined'}})
+        self.webhook()._handle_payment_dropped({'order': {'order_id': txn.transaction_order_id}})
+        txn.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(txn.status, 'success')
+        self.assertNotEqual(order.status, 'cancelled')
+
+    def test_partial_gateway_refund_credits_only_the_refund(self):
+        order = self.make_order(payment_status='paid')
+        invoice = issue_order_invoice(order)
+        txn = self.make_txn(order, status='success')
+        txn.payment_details = {}
+        txn.save()
+        payload = {'refund': {'order_id': txn.transaction_order_id, 'refund_status': 'SUCCESS',
+                              'refund_id': 'rf_1', 'refund_amount': 500}}
+        with self.captureOnCommitCallbacks(execute=True):
+            self.webhook()._handle_refund_status(payload)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.webhook()._handle_refund_status(payload)  # Cashfree retries
+        notes = list(invoice.credit_notes.all())
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].grand_total, D('500.00'))
+        self.assertEqual(notes[0].reason, 'Refund rf_1')
+
+    def test_orders_shortly_before_go_live_are_still_invoiced(self):
+        order = self.make_order(payment_status='paid')
+        Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(days=10))
+        order.refresh_from_db()
+        self.assertIsNotNone(issue_order_invoice(order))
+
+    def test_offline_rounding_matches_the_order_total(self):
+        offline = OfflineOrder.objects.create(customer_name='Walk-in', phone='9826000000', address_line1='x',
+                                              city='Gwalior', state_code='23', postal_code='474001')
+        OfflineOrderItem.objects.create(offline_order=offline, product=self.p1, quantity=2,
+                                        unit_price=D('501.25'), catalog_price=D('1499'))
+        offline.recalculate()
+        invoice = issue_offline_invoice(offline)
+        offline.refresh_from_db()
+        self.assertEqual(invoice.grand_total, offline.total_amount)
+        self.assertEqual(invoice.taxable_value + invoice.total_tax + invoice.round_off, invoice.grand_total)
+
+    def test_final_partial_credit_settles_tax_exactly(self):
+        order = self.make_order(payment_status='paid')
+        invoice = issue_order_invoice(order)
+        first = issue_credit_note(invoice, amount=D('333.33'))
+        second = issue_credit_note(invoice, amount=invoice.creditable_amount())
+        self.assertEqual(invoice.creditable_amount(), 0)
+        self.assertEqual(first.cgst + second.cgst, invoice.cgst)
+        self.assertEqual(first.sgst + second.sgst, invoice.sgst)
+        self.assertEqual(first.taxable_value + second.taxable_value, invoice.taxable_value)
+
+    def test_hourly_sweep_issues_missing_invoices(self):
+        from .services import orders_missing_invoice
+        from .tasks import issue_missing_invoices
+        order = self.make_order(payment_status='paid')  # .update() skips the save hook
+        self.assertIn(order.pk, orders_missing_invoice().values_list('pk', flat=True))
+        self.assertEqual(issue_missing_invoices(), 1)
+        self.assertFalse(orders_missing_invoice().exists())
+        self.assertEqual(issue_missing_invoices(), 0)
+
+    def test_large_inter_state_b2c_invoice_goes_to_b2cl(self):
+        from .reports import summarise
+        offline = OfflineOrder.objects.create(customer_name='Delhi Retail', phone='9811000000',
+                                              address_line1='x', city='Delhi', state_code='07', postal_code='110024')
+        OfflineOrderItem.objects.create(offline_order=offline, product=self.p1, quantity=100,
+                                        unit_price=D('1350'), catalog_price=D('1499'))
+        offline.recalculate()
+        invoice = issue_offline_invoice(offline)
+        issue_credit_note(invoice, amount=D('1350'))
+        today = date.today()
+        data = summarise(today.year, today.month)
+        self.assertEqual([r['number'] for r in data['b2cl']], [invoice.number])
+        self.assertEqual(data['b2cs'], [])
+        self.assertEqual(len(data['cdnur_b2cl']), 1)
+        self.assertEqual(data['cdnur'], [])
+
+    def test_long_prefix_is_refused(self):
+        settings_obj = InvoiceSettings.load()
+        settings_obj.invoice_prefix = 'NAVP'
+        with self.assertRaises(ValidationError):
+            settings_obj.full_clean()

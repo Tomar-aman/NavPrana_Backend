@@ -75,6 +75,15 @@ class OfflineOrderFormView(ResourceFormView):
             return self.render_to_response(self.get_context_data(form=form, formset=formset))
 
         with transaction.atomic():
+            if not self.is_create:
+                # Lock the row and re-check: an invoice issued while this form
+                # was open freezes the order, and its lines must not change.
+                locked = OfflineOrder.objects.select_for_update().get(pk=self.object.pk)
+                if not locked.is_editable:
+                    raise PermissionDenied(
+                        'An invoice was issued for this offline order while you were editing it. '
+                        'Issue a credit note from the invoice instead.'
+                    )
             offline = form.save(commit=False)
             if self.is_create:
                 offline.created_by = request.user

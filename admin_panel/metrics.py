@@ -340,7 +340,7 @@ def get_low_stock_products(limit: int = 5):
 # Header alerts
 # ---------------------------------------------------------------------------
 
-ALERT_CACHE_KEY = 'panel:alerts:v2'
+ALERT_CACHE_KEY = 'panel:alerts:v3'
 ALERT_CACHE_SECONDS = 60
 
 
@@ -397,7 +397,31 @@ def _compute_alerts(force: bool = False):
         status=True, end_date__isnull=False, end_date__gte=now.date(), end_date__lte=(now + timedelta(days=7)).date()
     ).count()
 
+    from invoicing.services import orders_missing_invoice
+    from transactions.models import TransactionLog
+
+    missing_invoices = orders_missing_invoice().count()
+    amount_mismatches = (
+        TransactionLog.objects.filter(error_message__startswith='Amount mismatch', created_at__gte=week_ago)
+        .exclude(status='success')
+        .count()
+    )
+
     items = [
+        {
+            'label': 'paid orders without a tax invoice',
+            'count': missing_invoices,
+            'tone': 'danger',
+            'resource': 'orders',
+            'query': '?invoice=missing',
+        },
+        {
+            'label': 'payments with an amount mismatch this week',
+            'count': amount_mismatches,
+            'tone': 'danger',
+            'resource': 'transactions',
+            'query': '',
+        },
         {
             'label': 'orders awaiting fulfilment',
             'count': order_counts['awaiting'],

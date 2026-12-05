@@ -26,6 +26,17 @@ from .gst import STATE_NAMES
 from .models import Invoice, InvoiceLine
 
 ZERO = Decimal('0.00')
+
+#: An unregistered inter-state invoice above this goes to B2CL, not B2CS
+#: (limit lowered from 2.5 lakh to 1 lakh from August 2024).
+B2CL_LIMIT = Decimal('100000.00')
+
+
+def is_b2cl(invoice):
+    """Whether an invoice (or the invoice a credit note reverses) is B2C Large."""
+    if invoice is None or invoice.buyer_gstin or invoice.supply_type != 'inter':
+        return False
+    return invoice.grand_total > B2CL_LIMIT
 HEAD_FILL = PatternFill('solid', fgColor='1B4332')
 HEAD_FONT = Font(bold=True, color='FFFFFF')
 
@@ -77,11 +88,31 @@ def summarise(year, month):
                 'rate': rate, 'taxable': taxable, 'igst': igst, 'cgst': cgst, 'sgst': sgst,
             })
 
-    # B2CS: unregistered buyers, net of their credit notes, by place of supply and rate.
+    # B2CL: large unregistered inter-state invoices, reported one by one.
+    b2cl = []
+    for inv in invoices:
+        if not is_b2cl(inv):
+            continue
+        by_rate = OrderedDict()
+        for line in (l for l in lines if l.invoice_id == inv.pk):
+            row = by_rate.setdefault(line.gst_rate, [ZERO, ZERO])
+            row[0] += line.taxable_value
+            row[1] += line.igst
+        for rate, (taxable, igst) in by_rate.items():
+            b2cl.append({
+                'number': inv.number, 'date': inv.issue_date, 'value': inv.grand_total,
+                'pos': _pos(inv.place_of_supply), 'rate': rate, 'taxable': taxable, 'igst': igst,
+            })
+
+    def b2cl_doc(doc):
+        return is_b2cl(doc.original_invoice if doc.doc_type == Invoice.TYPE_CREDIT_NOTE else doc)
+
+    # B2CS: other unregistered buyers, net of their credit notes, by place of supply and rate.
     b2cs = OrderedDict()
+    by_id = {d.pk: d for d in docs}
     for line in lines:
-        doc = line.invoice
-        if doc.buyer_gstin:
+        doc = by_id[line.invoice_id]
+        if doc.buyer_gstin or b2cl_doc(doc):
             continue
         sign = -1 if doc.doc_type == Invoice.TYPE_CREDIT_NOTE else 1
         key = (doc.place_of_supply, line.gst_rate)
@@ -104,6 +135,7 @@ def summarise(year, month):
             'original_date': note.original_invoice.issue_date if note.original_invoice else None,
             'pos': _pos(note.place_of_supply), 'value': note.grand_total, 'taxable': note.taxable_value,
             'igst': note.igst, 'cgst': note.cgst, 'sgst': note.sgst, 'reason': note.reason,
+            'b2cl': b2cl_doc(note),
         })
 
     hsn = OrderedDict()
@@ -147,9 +179,11 @@ def summarise(year, month):
 
     return {
         'b2b': b2b,
+        'b2cl': b2cl,
         'b2cs': list(b2cs.values()),
         'cdnr': [r for r in credit_rows if r['registered']],
-        'cdnur': [r for r in credit_rows if not r['registered']],
+        'cdnur': [r for r in credit_rows if not r['registered'] and not r['b2cl']],
+        'cdnur_b2cl': [r for r in credit_rows if r['b2cl']],
         'hsn': list(hsn.values()),
         'docs': doc_summary,
         'totals': totals,
@@ -196,6 +230,10 @@ def build_workbook(year, month, seller_gstin=''):
                        'Taxable value', 'IGST', 'CGST', 'SGST'],
            [[r['gstin'], r['name'], r['number'], r['date'].strftime('%d-%b-%Y'), r['value'], r['pos'],
              'N', 'Regular B2B', r['rate'], r['taxable'], r['igst'], r['cgst'], r['sgst']] for r in data['b2b']])
+    _sheet(wb, 'b2cl', ['Invoice number', 'Invoice date', 'Invoice value', 'Place of supply', 'Rate',
+                        'Taxable value', 'IGST'],
+           [[r['number'], r['date'].strftime('%d-%b-%Y'), r['value'], r['pos'], r['rate'], r['taxable'],
+             r['igst']] for r in data['b2cl']])
     _sheet(wb, 'b2cs', ['Type', 'Place of supply', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'],
            [['OE', r['pos'], r['rate'], r['taxable'], r['igst'], r['cgst'], r['sgst']] for r in data['b2cs']])
     note_headers = ['GSTIN of recipient', 'Receiver name', 'Note number', 'Note date', 'Against invoice',
@@ -207,6 +245,8 @@ def build_workbook(year, month, seller_gstin=''):
                  r['value'], r['taxable'], r['igst'], r['cgst'], r['sgst'], r['reason']] for r in rows]
 
     _sheet(wb, 'cdnr', note_headers, note_rows(data['cdnr']))
+    # Credit notes against B2CL invoices are filed in CDNUR (type B2CL).
+    _sheet(wb, 'cdnur', note_headers, note_rows(data['cdnur_b2cl']))
     # Credit notes to unregistered buyers are already netted into b2cs, which
     # is how GSTR-1 wants small B2C returns reported (CDNUR is only for B2CL
     # and exports). Listed here for reference, not to be entered again.

@@ -57,6 +57,7 @@ from .filters import (
     ChoiceFilter,
     DateRangeFilter,
     ExpiryFilter,
+    MissingInvoiceFilter,
     RelationFilter,
 )
 from .forms import (
@@ -197,6 +198,7 @@ registry.register(
             ChoiceFilter('payment_method', 'Payment method', _distinct_payment_methods),
             ChoiceFilter('courier', 'Courier', COURIER_CHOICES),
             DateRangeFilter('placed', 'Order date', field='created_at'),
+            MissingInvoiceFilter('invoice', 'Tax invoice'),
         ),
         select_related=('user', 'coupon', 'address'),
         prefetch_related=('items__product',),

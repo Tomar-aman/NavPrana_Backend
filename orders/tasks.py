@@ -254,7 +254,8 @@ def send_invoice_email(self, order_id):
         # The GST invoice is issued when the order's save commits; the legacy
         # PDF is only for orders from before that.
         from invoicing.pdf import ensure_pdf
-        tax_invoice = order.tax_invoice
+        from invoicing.services import sync_order_documents
+        tax_invoice = order.tax_invoice or sync_order_documents(order)
         if tax_invoice is not None:
             tax_invoice = ensure_pdf(tax_invoice)
         elif not order.invoice:

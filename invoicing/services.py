@@ -21,9 +21,11 @@ Staff can also issue a missing website invoice by hand
 """
 
 import logging
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from . import tax
 from .gst import STATE_NAMES, state_code_from_name, state_label
@@ -40,6 +42,11 @@ logger = logging.getLogger(__name__)
 
 PAID_ORDER_STATUSES_BLOCKED = ('failed', 'cancelled', 'returned')
 REVERSED_ORDER_STATUSES = ('cancelled', 'returned')
+
+#: Orders placed this long before go-live that only become due afterwards
+#: (a pending payment completing, a COD order shipping) still get a GST
+#: invoice automatically. Anything older is history.
+LEGACY_GRACE = timedelta(days=30)
 
 
 class InvoiceError(Exception):
@@ -101,9 +108,13 @@ def _check_date_order(doc_type, issue_date, financial_year):
 # Building a document
 # ---------------------------------------------------------------------------
 
-def _product_line(product, quantity, unit_price):
+def _product_line(product, quantity, unit_price, force_inclusive=False):
     from product.models import Category
     gst = Category.gst_for(product.category if product else None)
+    if force_inclusive:
+        # The storefront charges the listed price as it stands, so for a
+        # website order that price always contains the GST.
+        gst['prices_include_gst'] = True
     name = (product.name or f'Product #{product.pk}') if product else 'Product'
     size = getattr(product, 'size', '') if product else ''
     if size and size.lower() not in name.lower():
@@ -257,7 +268,7 @@ def order_tax_result(order):
     items = list(order.items.select_related('product__category'))
     if not items:
         raise InvoiceError(f'Order #{order.pk} has no items.')
-    lines = [_product_line(item.product, item.quantity, item.price) for item in items]
+    lines = [_product_line(item.product, item.quantity, item.price, force_inclusive=True) for item in items]
     if order.shipping_fee and order.shipping_fee > 0:
         lines.append(_charge_line('Delivery charges', order.shipping_fee))
     if order.handling_fee and order.handling_fee > 0:
@@ -284,12 +295,49 @@ def order_invoice_due(order):
     return order.payment_method == 'cod' and order.status in ('shipped', 'delivered')
 
 
+def legacy_exempt_q(cutoff):
+    """
+    Orders from before go-live that never get an automatic GST invoice.
+
+    An order placed before ``auto_issue_from`` is left alone if it already has
+    a legacy INV-100 PDF, was already delivered, or is older than
+    :data:`LEGACY_GRACE`. A recent one that becomes due after go-live (pending
+    payment completing, COD shipping) is invoiced like any new order.
+    """
+    if not cutoff:
+        return Q(pk__in=[])
+    has_legacy = Q(invoice__isnull=False) & ~Q(invoice='')
+    return Q(created_at__lt=cutoff) & (
+        has_legacy | Q(status='delivered') | Q(created_at__lt=cutoff - LEGACY_GRACE)
+    )
+
+
+def _is_legacy_exempt(order, cutoff):
+    if not cutoff or not order.created_at or order.created_at >= cutoff:
+        return False
+    return bool(order.invoice) or order.status == 'delivered' or order.created_at < cutoff - LEGACY_GRACE
+
+
+def orders_missing_invoice():
+    """Website orders that GST says should have an invoice by now but do not."""
+    from orders.models import Order
+
+    cutoff = InvoiceSettings.load().auto_issue_from
+    return (
+        Order.objects.exclude(status__in=PAID_ORDER_STATUSES_BLOCKED)
+        .exclude(payment_status='refunded')
+        .filter(Q(payment_status='paid') | Q(payment_method='cod', status__in=('shipped', 'delivered')))
+        .exclude(tax_documents__doc_type=Invoice.TYPE_INVOICE)
+        .exclude(legacy_exempt_q(cutoff))
+    )
+
+
 def issue_order_invoice(order, issued_by=None, manual=False):
     """
     Issue the tax invoice for a website order, or return the one it has.
 
-    Automatic calls only act on orders placed after Invoice settings'
-    ``auto_issue_from``; older orders already have their legacy invoice.
+    Automatic calls skip orders from before go-live (see
+    :func:`legacy_exempt_q`) and orders that are not due yet.
     """
     from orders.models import Order
 
@@ -298,8 +346,7 @@ def issue_order_invoice(order, issued_by=None, manual=False):
         return existing
 
     if not manual:
-        cutoff = InvoiceSettings.load().auto_issue_from
-        if cutoff and order.created_at and order.created_at < cutoff:
+        if _is_legacy_exempt(order, InvoiceSettings.load().auto_issue_from):
             return None
         if not order_invoice_due(order):
             return None
@@ -338,7 +385,13 @@ def sync_order_documents(order):
         invoice = issue_order_invoice(order)
         if invoice is None:
             invoice = Invoice.objects.filter(order=order, doc_type=Invoice.TYPE_INVOICE).first()
-        if invoice and (order.status in REVERSED_ORDER_STATUSES or order.payment_status == 'refunded'):
+        reversed_order = order.status in REVERSED_ORDER_STATUSES
+        # A gateway refund records its own (possibly partial) credit note; only
+        # a refund that arrived without one is credited in full here.
+        refunded_uncredited = order.payment_status == 'refunded' and not (
+            invoice and invoice.credit_notes.exists()
+        )
+        if invoice and (reversed_order or refunded_uncredited):
             if invoice.creditable_amount() > 0:
                 reason = {
                     'cancelled': 'Order cancelled',
@@ -398,6 +451,7 @@ def offline_tax_result(offline):
             lines,
             discount=offline.extra_discount or Decimal('0'),
             intra_state=buyer['state_code'] == _seller_state(),
+            target_total=offline.total_amount if offline.total_amount else None,
         )
     except tax.TaxError as exc:
         raise InvoiceError(str(exc)) from exc
@@ -496,6 +550,8 @@ def issue_credit_note(invoice, amount=None, reason='', issued_by=None):
                 result = tax.compute(scaled, intra_state=intra, target_total=amount)
             except tax.TaxError as exc:
                 raise InvoiceError(str(exc)) from exc
+            if amount == remaining:
+                _settle_final_credit(invoice, result)
 
         buyer = {
             'name': invoice.buyer_name,
@@ -519,6 +575,32 @@ def issue_credit_note(invoice, amount=None, reason='', issued_by=None):
             payment_note=invoice.payment_note,
             source_reference=invoice.source_reference,
         )
+
+
+def _settle_final_credit(invoice, result):
+    """
+    Make the last credit note bring the invoice's tax exactly to zero.
+
+    Each partial credit re-derives its tax and rounds to paise, so several of
+    them can drift from the invoice by a few paise. The note that credits the
+    remainder absorbs that drift on its last line.
+    """
+    from django.db.models import Sum
+
+    credited = invoice.credit_notes.aggregate(c=Sum('cgst'), s=Sum('sgst'), i=Sum('igst'))
+    want = {
+        'cgst': invoice.cgst - (credited['c'] or Decimal('0')),
+        'sgst': invoice.sgst - (credited['s'] or Decimal('0')),
+        'igst': invoice.igst - (credited['i'] or Decimal('0')),
+    }
+    last = result.lines[-1]
+    for field in ('cgst', 'sgst', 'igst'):
+        delta = want[field] - getattr(result, field)
+        if delta:
+            setattr(last, field, getattr(last, field) + delta)
+            last.taxable_value -= delta
+            setattr(result, field, want[field])
+            result.taxable_value -= delta
 
 
 def describe_state(code):

@@ -42,6 +42,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'users.tasks.clean_expired_tokens',
         'schedule': crontab(minute=0),  # Every hour
     },
+    # GST invoices that are due but were not issued when the order changed.
+    'issue-missing-invoices': {
+        'task': 'invoicing.tasks.issue_missing_invoices',
+        'schedule': crontab(minute=15),  # Every hour
+    },
 }
 
 @app.task(bind=True)

@@ -494,7 +494,8 @@ class CashfreeWebhookView(APIView):
                     except InvalidOperation:
                         paid = None
                     expected = Decimal(txn.order.final_amount).quantize(Decimal("0.01"))
-                    if paid is None or paid != expected:
+                    # Within a rupee is rounding, not a different payment.
+                    if paid is None or abs(paid - expected) > Decimal("1.00"):
                         logger.critical(
                             "Cashfree amount mismatch for %s: paid %s, order total %s. "
                             "Not marked paid; check by hand.", order_id, paid_amount, expected,
@@ -545,6 +546,15 @@ class CashfreeWebhookView(APIView):
                 txn = TransactionLog.objects.select_for_update().select_related(
                     "order"
                 ).get(transaction_order_id=order_id)
+
+                # Webhooks arrive out of order: a failed attempt reported after
+                # the payment succeeded must not undo the paid order.
+                if txn.status == "success":
+                    logger.warning(f"Late failure webhook ignored for paid order: {order_id}")
+                    return Response(
+                        {"success": True, "message": "Already paid"},
+                        status=status.HTTP_200_OK
+                    )
 
                 # Store payment details
                 error_msg = (
@@ -615,6 +625,10 @@ class CashfreeWebhookView(APIView):
                 transaction_order_id=order_id
             )
 
+            if txn.status == "success":
+                logger.warning(f"Late dropped webhook ignored for paid order: {order_id}")
+                return Response({"success": True}, status=status.HTTP_200_OK)
+
             txn.status = "cancelled"
             txn.error_message = "User abandoned payment"
             txn.save(update_fields=["status", "error_message"])
@@ -632,6 +646,35 @@ class CashfreeWebhookView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @staticmethod
+    def _credit_refund(order, refund):
+        """Issue a credit note for a gateway refund, once per refund id."""
+        from decimal import Decimal, InvalidOperation
+        from invoicing.models import Invoice
+        from invoicing.services import InvoiceError, issue_credit_note
+
+        invoice = Invoice.objects.filter(order=order, doc_type=Invoice.TYPE_INVOICE).first()
+        if invoice is None:
+            return None
+        refund_id = refund.get("refund_id") or refund.get("cf_refund_id") or ""
+        reason = f"Refund {refund_id}".strip()
+        if refund_id and invoice.credit_notes.filter(reason=reason).exists():
+            return None
+        remaining = invoice.creditable_amount()
+        try:
+            amount = Decimal(str(refund.get("refund_amount"))).quantize(Decimal("0.01"))
+        except (InvalidOperation, TypeError, ValueError):
+            amount = remaining
+        if amount <= 0 or amount > remaining:
+            amount = remaining
+        if amount <= 0:
+            return None
+        try:
+            return issue_credit_note(invoice, amount=amount, reason=reason)
+        except InvoiceError as exc:
+            logger.error("Credit note not issued for refund on order %s: %s", order.pk, exc)
+            return None
+
     def _handle_refund_status(self, data: dict) -> Response:
         refund = data.get("refund", {})
         order_id = refund.get("order_id")
@@ -648,6 +691,10 @@ class CashfreeWebhookView(APIView):
             txn.status = "refunded"
             txn.payment_details["refund"] = refund
             txn.save(update_fields=["status", "payment_details"])
+
+            # Credit exactly what was refunded before the order is marked
+            # refunded, so the order hook does not reverse the whole invoice.
+            self._credit_refund(txn.order, refund)
 
             txn.order.payment_status = "refunded"
             txn.order.save(update_fields=["payment_status"])

@@ -8,7 +8,7 @@ a credit note, which is an Invoice row of type ``credit_note`` pointing at the
 original.
 """
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -73,14 +73,15 @@ class InvoiceSettings(models.Model):
     email = models.EmailField(_('email'), blank=True)
     phone = models.CharField(_('phone'), max_length=30, blank=True)
 
+    # Prefix + '/26-27/' + 6 digits must fit GST's 16-character limit.
     invoice_prefix = models.CharField(
-        _('invoice prefix'), max_length=5, default='NP',
-        validators=[RegexValidator(r'^[A-Z0-9]{1,5}$', 'Use 1-5 capital letters or digits.')],
+        _('invoice prefix'), max_length=3, default='NP',
+        validators=[RegexValidator(r'^[A-Z0-9]{1,3}$', 'Use 1-3 capital letters or digits.')],
         help_text=_('Printed before every invoice number, e.g. NP → NP/26-27/000001'),
     )
     credit_note_prefix = models.CharField(
-        _('credit note prefix'), max_length=5, default='CN',
-        validators=[RegexValidator(r'^[A-Z0-9]{1,5}$', 'Use 1-5 capital letters or digits.')],
+        _('credit note prefix'), max_length=3, default='CN',
+        validators=[RegexValidator(r'^[A-Z0-9]{1,3}$', 'Use 1-3 capital letters or digits.')],
     )
     auto_issue_from = models.DateTimeField(
         _('issue automatically for orders placed from'),
@@ -252,7 +253,9 @@ class OfflineOrder(models.Model):
         subtotal = self.items.aggregate(total=Sum('line_total'))['total'] or Decimal('0.00')
         self.subtotal = subtotal
         discount = min(self.extra_discount or Decimal('0'), subtotal)
-        self.total_amount = (subtotal - discount + (self.delivery_charge or Decimal('0'))).quantize(Decimal('1'))
+        self.total_amount = (subtotal - discount + (self.delivery_charge or Decimal('0'))).quantize(
+            Decimal('1'), rounding=ROUND_HALF_UP,
+        )
         if save:
             self.save(update_fields=['subtotal', 'total_amount', 'updated_at'])
         return self.total_amount
