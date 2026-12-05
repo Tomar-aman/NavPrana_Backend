@@ -178,8 +178,9 @@ class CashfreePaymentService:
             auth_id = None
             payment_group = None
             
-            # If order is paid, fetch payment details from payments endpoint
-            if order_status in ['PAID', 'ACTIVE']:
+            # Only PAID means the money arrived. ACTIVE is an order still
+            # waiting for payment and must never read as paid.
+            if order_status == 'PAID':
                 try:
                     payments_url = f"{self.base_url}/orders/{order_id}/payments"
                     payments_response = requests.get(
@@ -219,7 +220,7 @@ class CashfreePaymentService:
                 'cf_order_id': result.get('cf_order_id'),
                 'order_status': order_status,
                 'order_amount': result.get('order_amount'),
-                'payment_status': order_status in ['PAID', 'ACTIVE'],
+                'payment_status': order_status == 'PAID',
                 'payment_method': payment_method,
                 'payment_time': payment_time,
                 'payment_group': payment_group,

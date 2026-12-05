@@ -1,0 +1,172 @@
+"""Payment, coupon, order and guest-checkout hardening."""
+
+from datetime import timedelta
+from decimal import Decimal
+from unittest import mock
+
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from coupon.models import Coupon, CouponUsage, TempCoupon
+from orders.models import Order
+from product.models import Category, Product
+from users.models import User, UserAddress
+
+D = Decimal
+
+
+def make_user(email, **extra):
+    user = User.objects.create_user(email, 'pw-Str0ng!123', **extra)
+    user.is_active = True
+    user.save()
+    return user
+
+
+class HardeningFixture:
+    @classmethod
+    def setUpTestData(cls):
+        cat = Category.objects.create(name='Ghee')
+        cls.litre = Product.objects.create(name='Ghee', size='1L', max_price=D('1499'), discount_precent=0,
+                                           price=D('1499'), max_quantity=10, available_quantity=5, category=cat)
+        cls.half = Product.objects.create(name='Ghee', size='500ml', max_price=D('799'), discount_precent=0,
+                                          price=D('799'), max_quantity=10, available_quantity=5, category=cat)
+        cls.user = make_user('buyer@example.com', first_name='Asha')
+        cls.address = UserAddress.objects.create(user=cls.user, address_line1='1 MG Road', city='Bhopal',
+                                                 state='Madhya Pradesh', postal_code='462001', country='India')
+
+    def place(self, items=None, coupon=None, method='upi'):
+        return Order.create_order(
+            self.user, self.address.pk, items or [{'product_id': self.litre.pk, 'quantity': 1}],
+            coupon_code=coupon, payment_method=method,
+        )
+
+
+class OrderCreationTests(HardeningFixture, TestCase):
+    def test_inactive_product_cannot_be_ordered(self):
+        Product.objects.filter(pk=self.litre.pk).update(is_active=False)
+        with self.assertRaises(ValueError):
+            self.place()
+
+    def test_quantity_above_the_product_limit_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.place([{'product_id': self.litre.pk, 'quantity': 11}])
+
+    def test_someone_elses_address_is_refused(self):
+        other = make_user('other@example.com')
+        theirs = UserAddress.objects.create(user=other, address_line1='x', city='x', state='Delhi',
+                                            postal_code='1', country='India')
+        with self.assertRaises(ValueError):
+            Order.create_order(self.user, theirs.pk, [{'product_id': self.litre.pk, 'quantity': 1}])
+
+
+class CouponAtCheckoutTests(HardeningFixture, TestCase):
+    def coupon(self, **fields):
+        data = dict(coupon_code='SAVE100', amount=D('100'), max_use=5, uses_per_user=1)
+        data.update(fields)
+        return Coupon.objects.create(**data)
+
+    def test_expired_coupon_is_refused_at_checkout(self):
+        self.coupon(start_date=timezone.localdate() - timedelta(days=10),
+                    end_date=timezone.localdate() - timedelta(days=1))
+        with self.assertRaises(ValueError):
+            self.place(coupon='SAVE100')
+
+    def test_minimum_cart_and_disabled_coupons_are_refused(self):
+        self.coupon(minimum_cart_amount=D('5000'))
+        with self.assertRaises(ValueError):
+            self.place(coupon='save100')
+        Coupon.objects.filter(coupon_code='SAVE100').update(minimum_cart_amount=0, status=False)
+        with self.assertRaises(ValueError):
+            self.place(coupon='SAVE100')
+
+    def test_coupon_counts_once_however_often_payment_is_confirmed(self):
+        coupon = self.coupon()
+        order = self.place(coupon='SAVE100')
+        order.mark_as_paid('T1')
+        order.mark_as_paid('T1')
+        coupon.refresh_from_db()
+        self.assertEqual(coupon.used, 1)
+        self.assertEqual(CouponUsage.objects.get(coupon=coupon, user=self.user).used_count, 1)
+        # Per-user limit now reached.
+        with self.assertRaises(ValueError):
+            self.place(coupon='SAVE100')
+
+    def test_cod_coupon_counts_at_checkout(self):
+        coupon = self.coupon()
+        self.place(coupon='SAVE100', method='cod')
+        coupon.refresh_from_db()
+        self.assertEqual(coupon.used, 1)
+
+    def test_discount_never_exceeds_the_goods(self):
+        self.coupon(amount=D('5000'))
+        order = self.place(coupon='SAVE100')
+        self.assertLessEqual(order.discount_amount, order.total_amount)
+
+    def test_free_jar_coupon_needs_a_jar_in_the_order(self):
+        TempCoupon.objects.create(coupon_code='NAV-FREE500-AB12', user=self.user, amount=D('1'),
+                                  end_date=timezone.localdate() + timedelta(days=3))
+        with self.assertRaises(ValueError):
+            self.place(coupon='NAV-FREE500-AB12')
+        order = self.place([{'product_id': self.litre.pk, 'quantity': 1},
+                            {'product_id': self.half.pk, 'quantity': 1}], coupon='NAV-FREE500-AB12')
+        self.assertEqual(order.discount_amount, D('799.00'))
+
+
+class PaymentEndpointTests(HardeningFixture, TestCase):
+    def test_customers_cannot_refund_themselves(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.post('/api/v1/transaction/cashfree/refund/', {'order_id': 'X'}, format='json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_active_cashfree_order_is_not_paid(self):
+        from transactions.cashfree_service import CashfreePaymentService
+        fake = mock.Mock(status_code=200)
+        fake.json.return_value = {'order_id': 'OD1', 'order_status': 'ACTIVE', 'order_amount': 10}
+        fake.raise_for_status.return_value = None
+        with mock.patch('transactions.cashfree_service.requests.get', return_value=fake):
+            result = CashfreePaymentService().verify_payment('OD1')
+        self.assertFalse(result['payment_status'])
+
+    def test_simulate_flag_no_longer_skips_the_admin_check(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get('/api/v1/coupon/admin/spins/?simulate=true')
+        self.assertEqual(response.status_code, 403)
+
+
+class GuestCheckoutTests(HardeningFixture, TestCase):
+    URL = '/api/v1/user/guest-checkout/'
+
+    def payload(self, **fields):
+        data = dict(first_name='Ravi', email='ravi@example.com', phone_number='9811111111',
+                    address_line1='5 Park St', city='Indore', state='Madhya Pradesh', postal_code='452001')
+        data.update(fields)
+        return data
+
+    def test_registered_account_is_never_signed_in(self):
+        response = APIClient().post(self.URL, self.payload(email='buyer@example.com'), format='json')
+        self.assertEqual(response.status_code, 409)
+
+    def test_returning_guest_session_cannot_see_earlier_orders(self):
+        first = APIClient().post(self.URL, self.payload(), format='json')
+        self.assertEqual(first.status_code, 200)
+        guest = User.objects.get(email='ravi@example.com')
+        old = Order.create_order(guest, first.data['address_id'], [{'product_id': self.litre.pk, 'quantity': 1}])
+        Order.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=2))
+        UserAddress.objects.filter(user=guest).update(created_at=timezone.now() - timedelta(days=2))
+
+        second = APIClient().post(self.URL, self.payload(address_line1='9 New Rd'), format='json')
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f'Bearer {second.data["access"]}')
+        self.assertEqual(client.get(f'/api/v1/order/{old.pk}/').status_code, 404)
+        listing = client.get('/api/v1/user/addresses/')
+        self.assertNotIn('5 Park St', str(listing.data))
+
+    def test_phone_of_another_guest_does_not_rewrite_that_account(self):
+        APIClient().post(self.URL, self.payload(), format='json')
+        response = APIClient().post(self.URL, self.payload(email='attacker@example.com'), format='json')
+        self.assertEqual(response.status_code, 200)
+        victim = User.objects.get(phone_number='9811111111')
+        self.assertEqual(victim.email, 'ravi@example.com')

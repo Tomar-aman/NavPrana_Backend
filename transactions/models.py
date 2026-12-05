@@ -314,12 +314,7 @@ class TransactionLog(models.Model):
         # Update order
         self.order.mark_as_paid(self.transaction_order_id)
         
-        # Record coupon usage
-        if self.order.coupon:
-            coupon = self.order.coupon
-            coupon.used += 1
-            coupon.save()
-            coupon.record_usage(self.order.user)
+        # Coupon use is counted once, by Order.mark_as_paid above.
         
         # Clear user's cart after successful payment
         if self.user:
@@ -410,12 +405,7 @@ class TransactionLog(models.Model):
         # Update order
         self.order.mark_as_paid(self.transaction_order_id)
 
-        # Record coupon usage
-        if self.order.coupon:
-            coupon = self.order.coupon
-            coupon.used += 1
-            coupon.save()
-            coupon.record_usage(self.order.user)
+        # Coupon use is counted once, by Order.mark_as_paid above.
         
         # Clear user's cart after successful payment
         if self.user:

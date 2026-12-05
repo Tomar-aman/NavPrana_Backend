@@ -8,6 +8,12 @@ from .models import Order, OrderItem
 from .serializers import OrderListSerializer, OrderDetailSerializer
 
 
+def _own_orders(request):
+    """The signed-in user's orders; a guest checkout session sees only its own."""
+    from users.guest_scope import scope_to_guest_session
+    return scope_to_guest_session(request, Order.objects.filter(user=request.user))
+
+
 class MyOrdersView(GenericAPIView):
     """
     Get user's orders with pagination and search
@@ -29,7 +35,8 @@ class MyOrdersView(GenericAPIView):
         user = self.request.user
         
         # Optimize queries with select_related and prefetch_related
-        queryset = Order.objects.filter(user=user).select_related(
+        from users.guest_scope import scope_to_guest_session
+        queryset = scope_to_guest_session(self.request, Order.objects.filter(user=user)).select_related(
             'address', 'coupon'
         ).prefetch_related(
             Prefetch(
@@ -114,7 +121,7 @@ class OrderDetailView(GenericAPIView):
                     ).prefetch_related('product__images')
                 ),
                 'transaction_logs'
-            ).get(id=order_id, user=request.user)
+            ).filter(pk__in=_own_orders(request).values('pk')).get(id=order_id)
             
             serializer = self.get_serializer(order, context={'request': request})
             
@@ -381,7 +388,7 @@ class DownloadInvoiceView(GenericAPIView):
         """Download invoice PDF"""
         try:
             # Get order for current user
-            order = Order.objects.get(id=order_id, user=request.user)
+            order = _own_orders(request).get(id=order_id)
 
             # A GST invoice, once issued, is always available (COD orders get
             # theirs when they ship, before any payment is collected).

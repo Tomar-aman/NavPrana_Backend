@@ -303,8 +303,7 @@ class AdminUserSpinListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        is_simulation = request.query_params.get('simulate', 'false').lower() == 'true'
-        if not request.user.is_staff and not is_simulation:
+        if not request.user.is_staff:
             return Response({"error": "Admin access required"}, status=status.HTTP_403_FORBIDDEN)
             
         spin_limits = UserSpinLimit.objects.all().select_related('user').order_by('-last_spin_date')
@@ -326,8 +325,7 @@ class AdminResetSpinView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        is_simulation = request.query_params.get('simulate', 'false').lower() == 'true'
-        if not request.user.is_staff and not is_simulation:
+        if not request.user.is_staff:
             return Response({"error": "Admin access required"}, status=status.HTTP_403_FORBIDDEN)
             
         email = request.data.get('email')

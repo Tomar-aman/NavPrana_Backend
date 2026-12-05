@@ -15,7 +15,8 @@ from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from django.db import transaction as db_transaction
 from django.shortcuts import redirect
 from django.conf import settings
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+import secrets
 import logging
 from config.settings import FRONTEND_URL, SITE_URL
 from .cashfree_service import CashfreePaymentService
@@ -152,15 +153,16 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                     'customer_email': user.email,
                     'customer_name': user.get_full_name() or user.first_name
                 }
-                return_url = request.data.get('return_url')
-                # if not return_url or return_url != "http://localhost:3000/payment-status":
-                if not return_url:
+                # Only our own storefront may be the return page, and the
+                # webhook address is never taken from the browser: a caller
+                # could otherwise have Cashfree report payments elsewhere.
+                return_url = request.data.get('return_url') or ''
+                if not return_url.startswith(FRONTEND_URL.rstrip('/') + '/'):
                     return_url = f'{FRONTEND_URL}/payment-status'
                 # Prepare order metadata
                 order_meta = {
                     'return_url': return_url,
-                    'notify_url': request.data.get('notify_url',
-                        f'{SITE_URL}/api/payments/cashfree/webhook/'),
+                    'notify_url': f'{SITE_URL}/api/payments/cashfree/webhook/',
                     'payment_methods': 'cc,dc,nb,upi,app'  # Example: credit card, debit card, net banking, UPI, wallet
                 }
                 
@@ -357,10 +359,10 @@ class CashfreeRefundView(APIView):
         "refund_note": "Customer requested refund"
     }
     """
-    permission_classes = [IsAuthenticated]
-    
+    # Refunds move money out of the business: staff only, never the customer.
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
     def post(self, request, *args, **kwargs):
-        user = request.user
         order_id = request.data.get('order_id')
         refund_note = request.data.get('refund_note', '')
         
@@ -374,7 +376,6 @@ class CashfreeRefundView(APIView):
             # Get transaction
             transaction_log = TransactionLog.objects.select_related('order').get(
                 transaction_order_id=order_id,
-                user=user,
                 status='success'
             )
             
@@ -388,10 +389,17 @@ class CashfreeRefundView(APIView):
             # Get refund amount
             refund_amount = request.data.get('refund_amount')
             if refund_amount:
-                refund_amount = Decimal(str(refund_amount))
+                try:
+                    refund_amount = Decimal(str(refund_amount)).quantize(Decimal('0.01'))
+                except (InvalidOperation, ValueError):
+                    return Response({'success': False, 'error': 'Refund amount is not a number'},
+                                    status=status.HTTP_400_BAD_REQUEST)
             else:
                 refund_amount = transaction_log.amount
-            
+
+            if refund_amount <= 0:
+                return Response({'success': False, 'error': 'Refund amount must be more than zero'},
+                                status=status.HTTP_400_BAD_REQUEST)
             # Validate refund amount
             if refund_amount > transaction_log.amount:
                 return Response({
@@ -403,7 +411,9 @@ class CashfreeRefundView(APIView):
             cashfree_service = CashfreePaymentService()
             
             # Generate refund ID
-            refund_id = f"REFUND_{transaction_log.order.id}_{int(transaction_log.created_at.timestamp())}"
+            # Unique per attempt: a timestamp of the payment made every refund
+            # of one order share an id, which Cashfree rejects.
+            refund_id = f"RF{transaction_log.order.order_number}{secrets.token_hex(3).upper()}"
             
             # Initiate refund
             refund_result = cashfree_service.refund_payment(
@@ -419,6 +429,14 @@ class CashfreeRefundView(APIView):
                     'error': refund_result.get('error', 'Refund initiation failed')
                 }, status=status.HTTP_400_BAD_REQUEST)
             
+            # Credit note for exactly the refunded amount, before the order is
+            # marked refunded (which would otherwise reverse the whole invoice).
+            # The refund webhook later finds it by refund id and does not repeat it.
+            from transactions.cashfree_webhook import CashfreeWebhookView
+            CashfreeWebhookView._credit_refund(
+                transaction_log.order, {'refund_id': refund_id, 'refund_amount': str(refund_amount)}
+            )
+
             # Mark transaction as refunded
             transaction_log.mark_as_refunded(refund_result.get('cf_refund_id'))
             

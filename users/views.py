@@ -322,8 +322,8 @@ class UserAddressView(GenericAPIView):
     serializer_class = UserAddressSerializer
 
     def get(self, request, *args, **kwargs):
-        user = request.user
-        addresses = user.addresses.all()
+        from .guest_scope import scope_to_guest_session
+        addresses = scope_to_guest_session(request, request.user.addresses.all())
         serializer = self.get_serializer(addresses, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -337,10 +337,13 @@ class UserAddressView(GenericAPIView):
 class UserAddressDetailView(GenericAPIView):
     serializer_class = UserAddressSerializer
 
+    def _own(self, request):
+        from .guest_scope import scope_to_guest_session
+        return scope_to_guest_session(request, request.user.addresses.all())
+
     def patch(self, request, pk, *args, **kwargs):
-        user = request.user
         try:
-            address = user.addresses.get(pk=pk)
+            address = self._own(request).get(pk=pk)
             serializer = self.get_serializer(address, data=request.data, partial=True)
             if serializer.is_valid():
                 serializer.save()
@@ -350,9 +353,8 @@ class UserAddressDetailView(GenericAPIView):
             return Response({'error': 'Address not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     def delete(self, request, pk, *args, **kwargs):
-        user = request.user
         try:
-            address = user.addresses.get(pk=pk)
+            address = self._own(request).get(pk=pk)
             address.delete()
             return Response({"message": "Address deleted successfully."}, status=status.HTTP_204_NO_CONTENT)
         except UserAddress.DoesNotExist:
@@ -386,9 +388,11 @@ class GuestCheckoutView(GenericAPIView):
         email = data['email']
         phone = data['phone_number']
 
-        existing = User.objects.filter(Q(email__iexact=email) | Q(phone_number=phone)).first()
+        existing = User.objects.filter(email__iexact=email).first()
+        phone_owner = User.objects.filter(phone_number=phone).exclude(
+            pk=existing.pk if existing else None).first()
 
-        if existing and not existing.is_guest:
+        if (existing and not existing.is_guest) or (phone_owner and not phone_owner.is_guest):
             return Response({
                 'success': False,
                 'code': 'account_exists',
@@ -399,18 +403,22 @@ class GuestCheckoutView(GenericAPIView):
         try:
             with transaction.atomic():
                 if existing:
+                    # Reused by email only. Its email and phone are never
+                    # changed here: rewriting them from an unverified form
+                    # is how a guest account gets hijacked.
                     user = existing
                     user.first_name = data['first_name']
                     user.last_name = data.get('last_name', '')
-                    user.email = email
-                    user.phone_number = phone
-                    user.save(update_fields=[
-                        'first_name', 'last_name', 'email', 'phone_number'
-                    ])
+                    fields = ['first_name', 'last_name']
+                    if not user.phone_number and not phone_owner:
+                        user.phone_number = phone
+                        fields.append('phone_number')
+                    user.save(update_fields=fields)
                 else:
                     user = User.objects.create(
                         email=email,
-                        phone_number=phone,
+                        # A number already on another guest account stays there.
+                        phone_number=None if phone_owner else phone,
                         first_name=data['first_name'],
                         last_name=data.get('last_name', ''),
                         is_guest=True,
@@ -444,6 +452,9 @@ class GuestCheckoutView(GenericAPIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         refresh = RefreshToken.for_user(user)
+        # Limits this session to what it creates; see users/guest_scope.py.
+        from .guest_scope import GUEST_SINCE_CLAIM
+        refresh[GUEST_SINCE_CLAIM] = int(timezone.now().timestamp())
         return Response({
             'success': True,
             'access': str(refresh.access_token),
@@ -454,8 +465,10 @@ class GuestCheckoutView(GenericAPIView):
                 'id': user.id,
                 'first_name': user.first_name,
                 'last_name': user.last_name,
-                'email': user.email,
-                'phone_number': user.phone_number,
+                # Echo what was typed, not what the account holds: the
+                # stored phone of a reused guest is not this caller's to see.
+                'email': email,
+                'phone_number': phone,
             },
         }, status=status.HTTP_200_OK)
 

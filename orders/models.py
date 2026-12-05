@@ -202,6 +202,9 @@ class Order(models.Model):
         help_text=_('OD + YYMM + 6 random letters/digits, e.g. OD2612K7Q4XZ'),
     )
 
+    # Set once the coupon's use has been counted (see record_coupon_usage).
+    coupon_usage_recorded = models.BooleanField(default=False, editable=False)
+
     transaction_id = models.CharField(
         _('transaction ID'),
         max_length=255,
@@ -248,9 +251,11 @@ class Order(models.Model):
         if not self.coupon:
             return 0
         if self.coupon.percent > 0:
-            return round((self.total_amount * self.coupon.percent) / 100)
+            discount = round((self.total_amount * self.coupon.percent) / 100)
         else:
-            return self.coupon.amount
+            discount = self.coupon.amount
+        # Never more than the goods are worth.
+        return min(Decimal(discount), Decimal(self.total_amount))
     
     def calculate_tax(self):
         """
@@ -465,8 +470,16 @@ class Order(models.Model):
         order_items_data = []
         
         for item_data in products_data:
-            product = Product.objects.get(id=item_data['product_id'])
-            quantity = item_data['quantity']
+            product = Product.objects.filter(id=item_data['product_id'], is_active=True).first()
+            if product is None:
+                raise ValueError("A product in your cart is no longer available")
+            quantity = int(item_data['quantity'])
+            if quantity < 1:
+                raise ValueError("Quantity must be at least 1")
+            if product.max_quantity and quantity > product.max_quantity:
+                raise ValueError(
+                    f"You can order at most {product.max_quantity} of {product.name}"
+                )
             item_total = product.price * quantity
             total_amount += item_total
             order_items_data.append({
@@ -475,20 +488,28 @@ class Order(models.Model):
                 'price': product.price
             })
         
-        # Get coupon if provided
+        # Get coupon if provided. Every rule is checked again here: the cart's
+        # "apply" call is only a preview, and this API can be called directly.
+        from coupon.validation import check_coupon, check_temp_coupon
         applied_coupon = None
         if coupon_code:
+            coupon_code = coupon_code.upper().strip()
             try:
                 applied_coupon = Coupon.objects.get(coupon_code=coupon_code)
+                check_coupon(applied_coupon, user, total_amount)
             except Coupon.DoesNotExist:
                 from coupon.models import TempCoupon
                 try:
-                    temp = TempCoupon.objects.get(coupon_code=coupon_code, user=user, is_used=False)
+                    temp = TempCoupon.objects.select_for_update().get(coupon_code=coupon_code, user=user)
+                    check_temp_coupon(temp, user)
                     # Convert TempCoupon to a permanent database Coupon to satisfy the Order ForeignKey schema
                     if temp.coupon_code.startswith("NAV-FREE500-"):
-                        from cart.models import Cart
-                        cart_items = Cart.objects.filter(user=user, product__size='500ml')
-                        discount_val = cart_items.first().product.price if cart_items.exists() else Decimal('1119.00')
+                        # One free 500 ml jar: worth the 500 ml product in
+                        # this order, and no coupon at all without one.
+                        jars = [i for i in order_items_data if (i['product'].size or '').lower() == '500ml']
+                        if not jars:
+                            raise ValueError("This coupon is only valid when a 500ml product is in your order")
+                        discount_val = jars[0]['price']
                         applied_coupon = Coupon.objects.create(
                             coupon_code=coupon_code,
                             discount_type='amount',
@@ -516,7 +537,9 @@ class Order(models.Model):
         
         # Resolve address
         if isinstance(address, int):
-            shipping_address = user.addresses.get(id=address)
+            shipping_address = user.addresses.filter(id=address).first()
+            if shipping_address is None:
+                raise ValueError("Choose a delivery address from your account")
         elif address:
             shipping_address = address
         else:
@@ -555,8 +578,31 @@ class Order(models.Model):
                 quantity=item_data['quantity'],
                 price=item_data['price']
             )
-        
+
+        # COD is never "paid" at checkout, so its coupon use counts now;
+        # prepaid orders count theirs when the payment lands.
+        if order.payment_method == 'cod':
+            order.record_coupon_usage()
+
         return order
+
+    def record_coupon_usage(self):
+        """Count this order's coupon once, however often it is called."""
+        if not self.coupon_id or self.coupon_usage_recorded:
+            return
+        from django.db.models import F
+        with transaction.atomic():
+            claimed = Order.objects.filter(pk=self.pk, coupon_usage_recorded=False).update(
+                coupon_usage_recorded=True
+            )
+            if not claimed:
+                return
+            # F(): concurrent orders cannot both read 4 and write 5.
+            Coupon.objects.filter(pk=self.coupon_id).update(used=F('used') + 1)
+            from coupon.models import CouponUsage
+            usage, _ = CouponUsage.objects.get_or_create(coupon_id=self.coupon_id, user=self.user)
+            CouponUsage.objects.filter(pk=usage.pk).update(used_count=F('used_count') + 1)
+        self.coupon_usage_recorded = True
     
     def mark_as_paid(self, transaction_id):
         """Mark order as paid and generate invoice"""
@@ -578,22 +624,7 @@ class Order(models.Model):
         if not already_paid:
             self.send_payment_emails(transaction_id)
         
-        # Record coupon usage if not already recorded
-        if self.coupon:
-            from coupon.models import CouponUsage
-            usage, created = CouponUsage.objects.get_or_create(
-                coupon=self.coupon,
-                user=self.user
-            )
-            # Only increment if this is the first time marking as paid
-            if not created and usage.used_count == 0:
-                self.coupon.used += 1
-                self.coupon.save()
-                self.coupon.record_usage(self.user)
-            elif created:
-                self.coupon.used += 1
-                self.coupon.save()
-                self.coupon.record_usage(self.user)
+        self.record_coupon_usage()
     
     def send_payment_emails(self, transaction_id):
         """Queue the payment confirmation and invoice emails for this order."""
@@ -615,11 +646,6 @@ class Order(models.Model):
         """Mark order as failed"""
         self.payment_status = 'failed'
         self.status = 'failed'
-        self.save()
-    
-    def mark_as_completed(self):
-        """Mark order as completed"""
-        self.status = 'completed'
         self.save()
     
     def mark_as_shipped(self):

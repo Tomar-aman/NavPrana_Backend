@@ -50,7 +50,7 @@ class Coupon(models.Model):
     )
     start_date = models.DateField(
         verbose_name=_('Start Date'),
-        default=timezone.now,
+        default=timezone.localdate,
         help_text=_('Coupon valid from this date')
     )
     minimum_cart_amount = models.DecimalField(
@@ -244,7 +244,7 @@ class TempCoupon(models.Model):
     )
     start_date = models.DateField(
         verbose_name=_('Start Date'),
-        default=timezone.now
+        default=timezone.localdate
     )
     end_date = models.DateField(
         verbose_name=_('End Date'),
