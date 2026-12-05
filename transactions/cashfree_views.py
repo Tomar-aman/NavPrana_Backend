@@ -177,7 +177,11 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 )
                 
                 if not payment_response.get('success'):
-                    raise ValueError(payment_response.get('error', 'Payment initiation failed'))
+                    # The gateway's error text names URLs and internals; it
+                    # goes to the log, the customer gets a plain message.
+                    logger.error('Cashfree order creation failed for %s: %s',
+                                 order.order_number, payment_response.get('error'))
+                    raise ValueError('We could not start the payment. Please try again in a moment.')
                 
                 # Create transaction log
                 transaction_log = TransactionLog.create_cashfree_transaction(

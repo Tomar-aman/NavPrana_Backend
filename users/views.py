@@ -340,8 +340,8 @@ class LogoutView(GenericAPIView):
             return Response({"message": "Logout successful."}, status=status.HTTP_205_RESET_CONTENT)
         except KeyError:
             return Response({"error": "Refresh token required."}, status=status.HTTP_400_BAD_REQUEST)
-        except TokenError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except TokenError:
+            return Response({"error": "Invalid or expired token."}, status=status.HTTP_400_BAD_REQUEST)
     
 class UserAddressView(GenericAPIView):
     serializer_class = UserAddressSerializer

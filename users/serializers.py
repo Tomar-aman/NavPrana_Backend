@@ -4,6 +4,9 @@ from users.tasks import send_otp_email
 import requests
 from django.core.files.base import ContentFile
 from django.conf import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class SignupSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=True, min_length=8)
@@ -396,8 +399,11 @@ class GoogleAuthSerializer(serializers.Serializer):
             attrs["is_new_user"] = created  
             return attrs
 
-        except Exception as e:
-            raise serializers.ValidationError(f'Invalid token. {str(e)}',)
+        except serializers.ValidationError:
+            raise
+        except Exception:
+            logger.exception('Google sign-in failed')
+            raise serializers.ValidationError('Authentication failed.')
         except Exception:
             raise serializers.ValidationError('Authentication failed.')
         
@@ -477,8 +483,11 @@ class FacebookAuthSerializer(serializers.Serializer):
             attrs["is_new_user"] = created
             return attrs
 
-        except Exception as e:
-            raise serializers.ValidationError(f"Invalid token. {str(e)}")
+        except serializers.ValidationError:
+            raise
+        except Exception:
+            logger.exception('Facebook sign-in failed')
+            raise serializers.ValidationError('Authentication failed.')
 
     
 class ChangePasswordSerializer(serializers.Serializer):

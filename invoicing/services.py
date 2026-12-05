@@ -371,6 +371,13 @@ def issue_order_invoice(order, issued_by=None, manual=False):
             return None
     elif order.status == 'failed' or order.status in REVERSED_ORDER_STATUSES:
         raise InvoiceError(f'Order {order.order_number} is {order.get_status_display().lower()}; it cannot be invoiced.')
+    elif not order_invoice_due(order):
+        # Manual issue only skips the go-live cutoff; GST still wants the
+        # invoice at payment, or at dispatch for cash on delivery.
+        raise InvoiceError(
+            f'Order {order.order_number} is not paid yet. A prepaid order is invoiced once paid; '
+            'a COD order once it ships.'
+        )
 
     with transaction.atomic():
         # Lock the order so a webhook retry and a staff click cannot both issue.

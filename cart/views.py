@@ -1,9 +1,12 @@
+import logging
 from rest_framework.generics import GenericAPIView
 from rest_framework import status
 from rest_framework.response import Response
 from product.models import Product
 from .serializers import CartSerializer
 from .models import Cart
+
+logger = logging.getLogger(__name__)
 
 class CartView(GenericAPIView):
     serializer_class = CartSerializer
@@ -75,8 +78,10 @@ class CartUpdateDeleteView(GenericAPIView):
     
         except Cart.DoesNotExist:
                 return Response({'error': 'Cart item not found.'}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Cart update failed')
+            return Response({'error': 'Could not update your cart. Please try again.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk, *args, **kwargs):
         user = request.user
@@ -86,5 +91,7 @@ class CartUpdateDeleteView(GenericAPIView):
             return Response({"message": "Cart item deleted successfully."},status=status.HTTP_204_NO_CONTENT)
         except Cart.DoesNotExist:
             return Response({'error': 'Cart item not found.'}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Cart update failed')
+            return Response({'error': 'Could not update your cart. Please try again.'},
+                            status=status.HTTP_400_BAD_REQUEST)

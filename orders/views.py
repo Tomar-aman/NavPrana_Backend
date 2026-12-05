@@ -6,6 +6,9 @@ from django.db.models import Q, Prefetch
 from config.pagination import CustomPageNumberPagination
 from .models import Order, OrderItem
 from .serializers import OrderListSerializer, OrderDetailSerializer
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _own_orders(request):
@@ -92,9 +95,10 @@ class MyOrdersView(GenericAPIView):
             )
             return Response(serializer.data, status=status.HTTP_200_OK) 
         
-        except Exception as e:
+        except Exception:
+            logger.exception('Order view failed')
             return Response({
-                'error': str(e)
+                'error': 'Something went wrong. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -131,9 +135,10 @@ class OrderDetailView(GenericAPIView):
             return Response({
                 'error': 'Order not found'
             }, status=status.HTTP_404_NOT_FOUND)
-        except Exception as e:
+        except Exception:
+            logger.exception('Order view failed')
             return Response({
-                'error': str(e)
+                'error': 'Something went wrong. Please try again.'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -426,10 +431,11 @@ class DownloadInvoiceView(GenericAPIView):
                     from .invoice_utils import generate_invoice_pdf
                     pdf_file = generate_invoice_pdf(order)
                     order.invoice.save(pdf_file.name, pdf_file, save=True)
-                except Exception as e:
+                except Exception:
+                    logger.exception('Legacy invoice generation failed for order %s', order.pk)
                     return Response({
                         'success': False,
-                        'error': f'Failed to generate invoice: {str(e)}'
+                        'error': 'The invoice could not be generated. Please contact support.'
                     }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             
             # Return file response

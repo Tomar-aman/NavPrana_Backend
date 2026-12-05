@@ -424,7 +424,10 @@ class PanelBillingTests(InvoiceFixtureMixin, TestCase):
         self.assertFalse(OfflineOrder.objects.exists())
 
     def test_website_order_generate_invoice_button(self):
-        order = self.make_order(method='cod', status='accepted')
+        waiting = self.make_order(method='cod', status='accepted')
+        page = self.client.get(reverse('admin_panel:resource_detail', args=['orders', waiting.pk]))
+        self.assertNotContains(page, 'Generate invoice')
+        order = self.make_order(method='cod', status='shipped')
         page = self.client.get(reverse('admin_panel:resource_detail', args=['orders', order.pk]))
         self.assertContains(page, 'Generate invoice')
         self.client.post(reverse('admin_panel:order_invoice', args=[order.pk]))
@@ -661,3 +664,13 @@ class OrderNumberTests(InvoiceFixtureMixin, TestCase):
         order.save()
         order.refresh_from_db()
         self.assertEqual(order.order_number, number)
+
+
+class ManualInvoiceRuleTests(InvoiceFixtureMixin, TestCase):
+    def test_staff_cannot_invoice_an_unpaid_prepaid_order(self):
+        with self.assertRaises(InvoiceError):
+            issue_order_invoice(self.make_order(), manual=True)
+
+    def test_staff_can_invoice_a_shipped_cod_order(self):
+        order = self.make_order(method='cod', status='shipped')
+        self.assertIsNotNone(issue_order_invoice(order, manual=True))

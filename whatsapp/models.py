@@ -25,6 +25,12 @@ from django.utils.translation import gettext_lazy as _
 #: only handed out by the staff-only panel view.
 private_storage = FileSystemStorage(location=settings.PRIVATE_MEDIA_ROOT)
 
+
+def get_private_storage():
+    """Passed as a callable so migrations record this function, not the
+    folder path of whichever machine ran makemigrations."""
+    return private_storage
+
 REPLY_WINDOW = timedelta(hours=24)
 
 
@@ -113,7 +119,7 @@ class Message(models.Model):
 
     media_id = models.CharField(_('Meta media id'), max_length=128, blank=True)
     media_file = models.FileField(
-        _('file'), storage=private_storage, upload_to=media_upload_path, blank=True,
+        _('file'), storage=get_private_storage, upload_to=media_upload_path, blank=True,
     )
     media_mime = models.CharField(_('file type'), max_length=100, blank=True)
     media_filename = models.CharField(_('file name'), max_length=255, blank=True)

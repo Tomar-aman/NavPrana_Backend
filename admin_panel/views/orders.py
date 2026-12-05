@@ -24,6 +24,11 @@ from ..utils import safe_redirect_target
 from .crud import ResourceDetailView
 
 
+def _invoice_due(order):
+    from invoicing.services import order_invoice_due
+    return order_invoice_due(order)
+
+
 class OrderDetailView(ResourceDetailView):
     """Everything needed to fulfil or investigate a single order."""
 
@@ -82,7 +87,10 @@ class OrderDetailView(ResourceDetailView):
                 'status_has_email': has_status_email(order.status),
                 'status_email_auto': OrderEmailSettings.load().sends_for(order.status),
                 'tax_documents': list(order.tax_documents.order_by('doc_type', 'issue_date', 'sequence')),
-                'can_issue_invoice': self.request.user.has_perm('invoicing.add_invoice'),
+                # Offered only once GST calls for the invoice (paid, or a COD
+                # order that has shipped); issue_order_invoice refuses otherwise.
+                'can_issue_invoice': self.request.user.has_perm('invoicing.add_invoice')
+                and _invoice_due(order),
                 'order_invoice_url': reverse('admin_panel:order_invoice', args=[order.pk]),
             }
         )
