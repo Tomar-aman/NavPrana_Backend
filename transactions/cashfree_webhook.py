@@ -483,6 +483,29 @@ class CashfreeWebhookView(APIView):
                         {"success": True, "message": "Already processed"},
                         status=status.HTTP_200_OK
                     )
+
+                # The order (and its tax invoice) must be for exactly what the
+                # customer paid. A mismatch is never marked paid automatically.
+                paid_amount = payment_data.get("payment_amount", order_data.get("order_amount"))
+                if paid_amount is not None and txn.order_id:
+                    from decimal import Decimal, InvalidOperation
+                    try:
+                        paid = Decimal(str(paid_amount)).quantize(Decimal("0.01"))
+                    except InvalidOperation:
+                        paid = None
+                    expected = Decimal(txn.order.final_amount).quantize(Decimal("0.01"))
+                    if paid is None or paid != expected:
+                        logger.critical(
+                            "Cashfree amount mismatch for %s: paid %s, order total %s. "
+                            "Not marked paid; check by hand.", order_id, paid_amount, expected,
+                        )
+                        txn.payment_details = data
+                        txn.error_message = f"Amount mismatch: paid {paid_amount}, expected {expected}"
+                        txn.save(update_fields=["payment_details", "error_message"])
+                        return Response(
+                            {"success": True, "message": "Amount mismatch recorded"},
+                            status=status.HTTP_200_OK
+                        )
                 txn.mark_cashfree_success(data)
                 # txn.mark_cashfree_success({
                 #     "order": order_data,

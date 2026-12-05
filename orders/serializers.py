@@ -77,11 +77,7 @@ class CreateOrderSerializer(serializers.Serializer):
         required=False,
         default='upi'
     )
-    tax_percentage = serializers.DecimalField(
-        max_digits=5, 
-        decimal_places=2, 
-        required=False,
-    )
+    # tax_percentage is no longer accepted: GST comes from product categories.
     notes = serializers.CharField(required=False, allow_blank=True)
     
     def validate_products(self, value):
@@ -271,12 +267,19 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
     
     def get_invoice_url(self, obj):
-        """Get invoice download URL if available"""
+        """
+        A short-lived signed link to the GST invoice, if one has been issued.
+
+        Orders from before GST invoicing fall back to their legacy PDF.
+        """
+        request = self.context.get('request')
+        invoice = obj.tax_invoice
+        if invoice is not None:
+            from invoicing.views import signed_download_url
+            return signed_download_url(invoice, request)
         if obj.payment_status == 'paid' and obj.invoice:
-            url = obj.invoice.url # Ensure URL is accessible
-            request = self.context.get('request')
-            if request:
-                return request.build_absolute_uri(url)
+            url = obj.invoice.url
+            return request.build_absolute_uri(url) if request else url
         return None
     
     def get_latest_transaction(self, obj):

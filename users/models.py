@@ -136,6 +136,15 @@ class UserAddress(models.Model):
         max_length=100,
         help_text=_('State or province of the address')
     )
+    # GST state code, worked out from ``state`` on save. It decides the place
+    # of supply on the invoice and so whether CGST+SGST or IGST applies.
+    state_code = models.CharField(
+        _('GST state code'),
+        max_length=2,
+        blank=True,
+        default='',
+        help_text=_('Two-digit GST state code, filled in from the state name')
+    )
     postal_code = models.CharField(
         _('postal code'),
         max_length=20,
@@ -176,6 +185,9 @@ class UserAddress(models.Model):
         return f"{self.user.first_name} - {self.address_line1}, {self.city}"
     
     def save(self, *args, **kwargs):
+        from invoicing.gst import state_code_from_name
+        # Re-derived on every save so editing the state never leaves a stale code.
+        self.state_code = state_code_from_name(self.state) or self.state_code or ''
         if self.is_default:
             # Unset other default addresses for the user
             UserAddress.objects.filter(user=self.user, is_default=True).update(is_default=False)

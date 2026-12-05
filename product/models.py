@@ -3,7 +3,8 @@ from django.utils.translation import gettext_lazy as _
 from config.models import BaseModel
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, RegexValidator
+from decimal import Decimal
 
 class Category(BaseModel):
     name = models.CharField(
@@ -19,6 +20,53 @@ class Category(BaseModel):
         help_text=_('Enter the category description')
     )
 
+    # --- GST: every product in the category is invoiced with these ---
+    GST_RATE_CHOICES = [
+        (Decimal('0.00'), '0%'),
+        (Decimal('5.00'), '5%'),
+        (Decimal('12.00'), '12%'),
+        (Decimal('18.00'), '18%'),
+        (Decimal('28.00'), '28%'),
+    ]
+    UQC_CHOICES = [
+        ('NOS', 'NOS - Numbers'),
+        ('LTR', 'LTR - Litres'),
+        ('MLT', 'MLT - Millilitres'),
+        ('KGS', 'KGS - Kilograms'),
+        ('GMS', 'GMS - Grams'),
+        ('PCS', 'PCS - Pieces'),
+        ('BTL', 'BTL - Bottles'),
+        ('BOX', 'BOX - Box'),
+    ]
+    hsn_code = models.CharField(
+        _('HSN code'),
+        max_length=8,
+        default='04059020',
+        validators=[RegexValidator(r'^(\d{4}|\d{6}|\d{8})$', 'HSN must be 4, 6 or 8 digits.')],
+        help_text=_('Printed on every invoice line for products in this category. Ghee: 04059020')
+    )
+    gst_rate = models.DecimalField(
+        _('GST rate'),
+        max_digits=5,
+        decimal_places=2,
+        choices=GST_RATE_CHOICES,
+        default=Decimal('5.00'),
+        help_text=_('GST charged on products in this category')
+    )
+    prices_include_gst = models.BooleanField(
+        _('prices include GST'),
+        default=True,
+        help_text=_('On: the product price already contains GST and the invoice takes it out. '
+                    'Off: GST is added on top of the price.')
+    )
+    uqc = models.CharField(
+        _('unit (UQC)'),
+        max_length=3,
+        choices=UQC_CHOICES,
+        default='NOS',
+        help_text=_('Unit used in the HSN summary of GSTR-1')
+    )
+
     class Meta:
         verbose_name = _('category')
         verbose_name_plural = _('categories')
@@ -26,6 +74,25 @@ class Category(BaseModel):
 
     def __str__(self):
         return self.name
+
+    # Used when a product has no category, so it can still be invoiced.
+    DEFAULT_GST = {
+        'hsn_code': '04059020',
+        'gst_rate': Decimal('5.00'),
+        'prices_include_gst': True,
+        'uqc': 'NOS',
+    }
+
+    @classmethod
+    def gst_for(cls, category):
+        if category is None:
+            return dict(cls.DEFAULT_GST)
+        return {
+            'hsn_code': category.hsn_code,
+            'gst_rate': category.gst_rate,
+            'prices_include_gst': category.prices_include_gst,
+            'uqc': category.uqc,
+        }
 
 class Product(models.Model):
     SIZE_CHOICES = [

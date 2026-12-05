@@ -94,60 +94,70 @@ def generate_invoice_pdf(order):
     return generator.generate()
 
 
+def _order_pdf_blobs(order):
+    """PDF bytes for an order's GST documents, or its legacy invoice."""
+    from invoicing.models import Invoice
+    from invoicing.pdf import ensure_pdf
+
+    documents = list(
+        Invoice.objects.filter(order=order).order_by('doc_type', 'issue_date', 'sequence')
+    )
+    blobs = []
+    if documents:
+        for document in documents:
+            document = ensure_pdf(document)
+            with document.pdf.open('rb') as handle:
+                blobs.append(handle.read())
+        return blobs
+    if order.invoice:
+        order.invoice.open('rb')
+        try:
+            blobs.append(order.invoice.read())
+        finally:
+            order.invoice.close()
+    return blobs
+
+
 def generate_and_merge_invoices_pdf(orders):
     """
-    Generate missing invoices (if any) and merge all available invoices into one PDF.
+    Merge the selected orders' invoices (and credit notes) into one PDF.
 
-    Args:
-        orders: Iterable/queryset of Order instances
+    Uses the GST documents issued for each order, or the legacy PDF for orders
+    from before GST invoicing. It never creates an invoice: an order without
+    one is reported as failed, so cancelled or unpaid orders cannot quietly
+    acquire an invoice from a bulk download.
 
     Returns:
-        tuple(ContentFile, int, list[int]): merged PDF file, generated count, failed order IDs
+        tuple(ContentFile, int, list[int]): merged PDF file, 0, order IDs without a document
     """
     merged_pdf = fitz.open()
-    generated_count = 0
     merged_count = 0
     failed_order_ids = []
 
     try:
         for order in orders:
-            if not order.invoice:
-                try:
-                    pdf_file = generate_invoice_pdf(order)
-                    order.invoice.save(pdf_file.name, pdf_file, save=True)
-                    generated_count += 1
-                    order.refresh_from_db(fields=['invoice'])
-                except Exception:
-                    logger.exception('Failed generating invoice for order %s', order.id)
-                    failed_order_ids.append(order.id)
-                    continue
-
             try:
-                order.invoice.open('rb')
-                invoice_data = order.invoice.read()
+                blobs = _order_pdf_blobs(order)
             except Exception:
                 logger.exception('Failed reading invoice for order %s', order.id)
+                blobs = []
+            if not blobs:
                 failed_order_ids.append(order.id)
                 continue
-            finally:
-                try:
-                    order.invoice.close()
-                except Exception:
-                    pass
-
             try:
-                with fitz.open(stream=invoice_data, filetype='pdf') as invoice_pdf:
-                    merged_pdf.insert_pdf(invoice_pdf)
+                for data in blobs:
+                    with fitz.open(stream=data, filetype='pdf') as invoice_pdf:
+                        merged_pdf.insert_pdf(invoice_pdf)
                 merged_count += 1
             except Exception:
                 logger.exception('Failed merging invoice for order %s', order.id)
                 failed_order_ids.append(order.id)
 
         if merged_count == 0:
-            raise ValueError('No valid invoices available to merge.')
+            raise ValueError('None of the selected orders has an invoice yet.')
 
         filename = f'invoices_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
         merged_file = ContentFile(merged_pdf.tobytes(), name=filename)
-        return merged_file, generated_count, failed_order_ids
+        return merged_file, 0, failed_order_ids
     finally:
         merged_pdf.close()

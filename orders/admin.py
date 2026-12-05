@@ -75,8 +75,7 @@ class OrderAdmin(admin.ModelAdmin):
             response['Content-Disposition'] = f'attachment; filename="{merged_file.name}"'
 
             success_message = (
-                f'Download prepared with {merged_count} invoices. '
-                f'Generated {generated_count} missing invoices.'
+                f'Download prepared with {merged_count} invoices.'
             )
             self.message_user(request, success_message, level=messages.SUCCESS)
 

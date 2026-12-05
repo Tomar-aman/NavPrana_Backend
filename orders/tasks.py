@@ -250,8 +250,14 @@ def send_invoice_email(self, order_id):
         from django.core.mail import EmailMultiAlternatives
         
         order = Order.objects.select_related('user').get(id=order_id)
-        
-        if not order.invoice:
+
+        # The GST invoice is issued when the order's save commits; the legacy
+        # PDF is only for orders from before that.
+        from invoicing.pdf import ensure_pdf
+        tax_invoice = order.tax_invoice
+        if tax_invoice is not None:
+            tax_invoice = ensure_pdf(tax_invoice)
+        elif not order.invoice:
             logger.warning(f'Invoice not available for order {order_id}')
             return False
         
@@ -269,7 +275,10 @@ def send_invoice_email(self, order_id):
         
         # Create email with attachment
         email = EmailMultiAlternatives(
-            subject=f'Invoice - Order #{order.id}',
+            subject=(
+                f'Invoice {tax_invoice.number} - Order #{order.id}' if tax_invoice is not None
+                else f'Invoice - Order #{order.id}'
+            ),
             body=text_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[order.user.email]
@@ -279,7 +288,14 @@ def send_invoice_email(self, order_id):
         email.attach_alternative(html_message, "text/html")
         
         # Attach invoice PDF
-        if order.invoice:
+        if tax_invoice is not None:
+            with tax_invoice.pdf.open('rb') as invoice_file:
+                email.attach(
+                    f'{tax_invoice.number.replace("/", "-")}.pdf',
+                    invoice_file.read(),
+                    'application/pdf'
+                )
+        elif order.invoice:
             invoice_file = order.invoice.open('rb')
             email.attach(
                 f'invoice_{order.id}.pdf',

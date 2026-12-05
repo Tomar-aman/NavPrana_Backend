@@ -381,7 +381,22 @@ class DownloadInvoiceView(GenericAPIView):
         try:
             # Get order for current user
             order = Order.objects.get(id=order_id, user=request.user)
-            
+
+            # A GST invoice, once issued, is always available (COD orders get
+            # theirs when they ship, before any payment is collected).
+            from invoicing.views import signed_download_url
+            invoice = order.tax_invoice
+            if invoice is None and order.payment_status == 'paid':
+                # Logs and returns None rather than raising if it cannot issue.
+                from invoicing.services import sync_order_documents
+                invoice = sync_order_documents(order)
+            if invoice is not None:
+                return Response({
+                    'invoice_url': signed_download_url(invoice, request),
+                    'invoice_number': invoice.number,
+                    'success': True
+                }, status=status.HTTP_200_OK)
+
             # Check if order is paid
             if order.payment_status != 'paid':
                 return Response({
@@ -389,7 +404,15 @@ class DownloadInvoiceView(GenericAPIView):
                     'error': 'Invoice is only available for paid orders'
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            # Generate invoice if not exists
+            # Orders from before GST invoicing keep their legacy PDF; newer ones
+            # must never fall back to the old INV-100 document.
+            from invoicing.models import InvoiceSettings
+            cutoff = InvoiceSettings.load().auto_issue_from
+            if not order.invoice and cutoff and order.created_at >= cutoff:
+                return Response({
+                    'success': False,
+                    'error': 'Your invoice is being prepared. Please try again in a few minutes.'
+                }, status=status.HTTP_409_CONFLICT)
             if not order.invoice:
                 try:
                     from .invoice_utils import generate_invoice_pdf

@@ -191,7 +191,7 @@ class Order(models.Model):
         upload_to='invoices/%Y/%m/',
         blank=True,
         null=True,
-        help_text=_('Generated invoice PDF for this order')
+        help_text=_('Legacy INV-100… PDF from before GST invoicing. New invoices are Invoice records.')
     )
 
     # --- Shipping / tracking (filled in by staff from the admin) ---
@@ -228,11 +228,21 @@ class Order(models.Model):
             return self.coupon.amount
     
     def calculate_tax(self):
-        """Calculate tax amount"""
-        if self.tax_percentage:
-            discounted_amount = self.total_amount - self.discount_amount
-            return round((discounted_amount * self.tax_percentage) / 100)        
-        return 0
+        """
+        GST contained in the goods, after the coupon.
+
+        Storefront prices include GST, so the tax is taken out of the amount
+        (amount x rate / (100 + rate)) rather than added on top. This figure is
+        only a summary for the order page and emails; the invoice works the
+        tax out line by line and is the record that counts.
+        """
+        if not self.tax_percentage:
+            return Decimal('0.00')
+        discounted_amount = Decimal(self.total_amount) - Decimal(self.discount_amount or 0)
+        if discounted_amount <= 0:
+            return Decimal('0.00')
+        rate = Decimal(self.tax_percentage)
+        return (discounted_amount * rate / (Decimal('100') + rate)).quantize(Decimal('0.01'))
     
     def calculate_shipping(self, pricing=None):
         """
@@ -391,6 +401,11 @@ class Order(models.Model):
 
         super().save(*args, **kwargs)
 
+        # Issue the GST invoice or credit note the order's new state calls
+        # for, once this save is committed. Idempotent and never raises.
+        from invoicing.services import schedule_order_sync
+        schedule_order_sync(self)
+
     @classmethod
     def create_order(
         cls,
@@ -483,13 +498,22 @@ class Order(models.Model):
         if not shipping_address:
             raise ValueError("No valid address found for order")
         
+        # GST comes from the products' categories, never from the request:
+        # the API used to accept a tax_percentage from the browser.
+        from product.models import Category
+        rates = [
+            Category.gst_for(item['product'].category)['gst_rate']
+            for item in order_items_data
+        ]
+        tax_percentage = max(rates) if rates else Category.DEFAULT_GST['gst_rate']
+
         # Create order
         order = cls.objects.create(
             user=user,
             address=shipping_address,
             total_amount=total_amount,
             coupon=applied_coupon,
-            tax_percentage=tax_percentage or Decimal('5.00'), # Default tax percentage 5% if not provided
+            tax_percentage=tax_percentage,
             notes=notes,
             status=initial_status or 'pending',
             payment_status='pending',
@@ -520,10 +544,9 @@ class Order(models.Model):
         self.status = 'accepted'
         self.transaction_id = transaction_id
         
+        # The save above schedules the tax invoice (invoicing.services), so
+        # nothing is generated here any more.
         self.save()
-        
-        # Generate invoice PDF
-        self.generate_invoice()
 
         if not already_paid:
             self.send_payment_emails(transaction_id)
@@ -582,33 +605,16 @@ class Order(models.Model):
         self.status = 'delivered'
         self.save()
     
-    def generate_invoice(self):
-        """Generate and save invoice PDF"""
-        try:
-            from .invoice_utils import generate_invoice_pdf
-            import logging
-            
-            logger = logging.getLogger(__name__)
-            
-            # Skip if invoice already exists
-            if self.invoice:
-                logger.info(f'Invoice already exists for order {self.id}')
-                return True
-            
-            # Generate PDF
-            pdf_file = generate_invoice_pdf(self)
-            
-            # Save to order
-            self.invoice.save(pdf_file.name, pdf_file, save=True)
-            
-            logger.info(f'Invoice generated and saved for order {self.id}')
-            return True
-            
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f'Failed to generate invoice for order {self.id}: {str(e)}', exc_info=True)
-            return False
+    @property
+    def tax_invoice(self):
+        """The GST tax invoice issued for this order, or None."""
+        from invoicing.models import Invoice
+        return Invoice.objects.filter(order=self, doc_type=Invoice.TYPE_INVOICE).first()
+
+    def generate_invoice(self, issued_by=None):
+        """Issue this order's tax invoice now (staff action). Returns it."""
+        from invoicing.services import issue_order_invoice
+        return issue_order_invoice(self, issued_by=issued_by, manual=True)
 
 
 class OrderItem(models.Model):
