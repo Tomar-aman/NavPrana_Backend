@@ -126,12 +126,15 @@ row instead of listing it.
   a cart, coupon and payment session. Sales made outside the website are
   **Offline Orders**, a separate table in Billing & GST.
 * **Invoices are never edited or deleted.** `invoicing.services` issues every
-  tax invoice and credit note: numbers run per financial year with no gaps
-  (`NP/26-27/000001`, `CN/26-27/000001`), every printed figure is copied onto
+  tax invoice and credit note: numbers are letters and digits only,
+  prefix + YYMM + a counter that restarts each month with no gaps
+  (`NP261200001`, `CN261200001`), every printed figure is copied onto
   the invoice row, and corrections are credit notes. Website orders are
   invoiced automatically when paid (COD: when shipped) and credited when
   cancelled, returned or refunded; offline orders only when staff press
-  Generate invoice or Mark paid. Issuing needs `invoicing.add_invoice`.
+  Generate invoice or Mark paid. An offline buyer can be anyone: only the
+  state is required (name and address become required at ₹50,000+ without a
+  GSTIN). Issuing needs `invoicing.add_invoice`.
 * **GST comes from the category.** HSN, rate, whether prices include GST and
   the GSTR-1 unit are set on each product category.
 * **Filters are built from data, not just choices.** Most orders carry

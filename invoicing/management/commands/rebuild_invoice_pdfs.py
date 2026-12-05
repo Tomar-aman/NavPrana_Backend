@@ -5,7 +5,7 @@ Only the PDF file is replaced; the invoice's numbers, amounts and buyer
 snapshot are never touched, so the document says exactly what it said before.
 
     python manage.py rebuild_invoice_pdfs                    # all documents
-    python manage.py rebuild_invoice_pdfs NP/26-27/000001    # just these
+    python manage.py rebuild_invoice_pdfs NP261200001        # just these
 """
 
 from django.core.management.base import BaseCommand

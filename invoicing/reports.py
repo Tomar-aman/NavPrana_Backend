@@ -52,7 +52,7 @@ def documents_for(year, month):
     return (
         Invoice.objects.filter(issue_date__gte=start, issue_date__lt=end)
         .select_related('original_invoice')
-        .order_by('doc_type', 'sequence')
+        .order_by('doc_type', 'issue_date', 'period', 'sequence')
     )
 
 
@@ -155,8 +155,13 @@ def summarise(year, month):
         row['sgst'] += sign * line.sgst
 
     doc_summary = []
-    for label, group in (('Invoices for outward supply', invoices), ('Credit notes', notes)):
-        if group:
+    # One row per series: the month the switch to month-wise numbers happened
+    # has old-style and new-style numbers side by side.
+    for label, docs_of_type in (('Invoices for outward supply', invoices), ('Credit notes', notes)):
+        series = OrderedDict()
+        for doc in sorted(docs_of_type, key=lambda d: (d.financial_year, d.period, d.sequence)):
+            series.setdefault((doc.financial_year, doc.period), []).append(doc)
+        for group in series.values():
             doc_summary.append({
                 'nature': label, 'from': group[0].number, 'to': group[-1].number,
                 'total': len(group), 'cancelled': 0,

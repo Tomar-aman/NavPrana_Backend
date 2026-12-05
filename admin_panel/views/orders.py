@@ -81,7 +81,7 @@ class OrderDetailView(ResourceDetailView):
                 'email_url': reverse('admin_panel:order_email', args=[order.pk]),
                 'status_has_email': has_status_email(order.status),
                 'status_email_auto': OrderEmailSettings.load().sends_for(order.status),
-                'tax_documents': list(order.tax_documents.order_by('doc_type', 'sequence')),
+                'tax_documents': list(order.tax_documents.order_by('doc_type', 'issue_date', 'sequence')),
                 'can_issue_invoice': self.request.user.has_perm('invoicing.add_invoice'),
                 'order_invoice_url': reverse('admin_panel:order_invoice', args=[order.pk]),
             }

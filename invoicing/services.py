@@ -82,11 +82,16 @@ def _next_sequence(series, financial_year):
     return seq.last_number
 
 
-def _format_number(prefix, financial_year, sequence):
-    number = f'{prefix}/{financial_year}/{sequence:06d}'
-    if len(number) > 16:
-        raise InvoiceError('Invoice number would exceed 16 characters; shorten the prefix.')
-    return number
+def period_for(day):
+    """'2612' for any date in December 2026."""
+    return f'{day.year % 100:02d}{day.month:02d}'
+
+
+def _format_number(prefix, period, sequence):
+    """Letters and digits only: NP + 2612 + 00001 → NP261200001."""
+    if sequence > 99999:
+        raise InvoiceError('More than 99,999 documents in one month; the number would not fit.')
+    return f'{prefix}{period}{sequence:05d}'
 
 
 def _check_date_order(doc_type, issue_date, financial_year):
@@ -168,12 +173,14 @@ def _create_document(*, doc_type, channel, issue_date, buyer, result, issued_by=
     financial_year = financial_year_for(issue_date)
     _check_date_order(doc_type, issue_date, financial_year)
     prefix = settings_obj.invoice_prefix if doc_type == Invoice.TYPE_INVOICE else settings_obj.credit_note_prefix
-    sequence = _next_sequence(doc_type, financial_year)
+    period = period_for(issue_date)
+    sequence = _next_sequence(f'{doc_type}:{period}', financial_year)
 
     invoice = Invoice.objects.create(
         doc_type=doc_type,
-        number=_format_number(prefix, financial_year, sequence),
+        number=_format_number(prefix, period, sequence),
         financial_year=financial_year,
+        period=period,
         sequence=sequence,
         issue_date=issue_date,
         channel=channel,
@@ -435,13 +442,26 @@ def schedule_order_sync(order):
 # Offline orders
 # ---------------------------------------------------------------------------
 
+#: Rule 46(1)(e): an unregistered buyer's name and address must be on the
+#: invoice when its value is Rs 50,000 or more. Below that they are optional.
+B2C_ADDRESS_LIMIT = Decimal('50000.00')
+
+
 def _offline_buyer(offline):
     if offline.state_code not in STATE_NAMES:
         raise InvoiceError('Choose the customer\'s state before issuing the invoice.')
-    lines = [offline.address_line1, offline.address_line2,
-             f'{offline.city}, {STATE_NAMES[offline.state_code]} {offline.postal_code}'.strip()]
+    if (not offline.buyer_gstin and (offline.total_amount or 0) >= B2C_ADDRESS_LIMIT
+            and not (offline.customer_name.strip() and offline.address_line1.strip())):
+        raise InvoiceError(
+            'For a bill of ₹50,000 or more, GST needs the customer\'s name and address on the invoice. '
+            'Add them to the order first.'
+        )
+    city_line = ', '.join(part for part in (offline.city.strip(), STATE_NAMES[offline.state_code]) if part)
+    lines = [offline.address_line1, offline.address_line2, f'{city_line} {offline.postal_code}'.strip()]
+    if not (offline.address_line1.strip() or offline.city.strip() or offline.postal_code.strip()):
+        lines = []  # counter sale: the State line below the address says it all
     return {
-        'name': offline.customer_name,
+        'name': offline.customer_name.strip() or 'Walk-in customer',
         'phone': offline.phone,
         'email': offline.email,
         'gstin': offline.buyer_gstin,

@@ -102,7 +102,7 @@
   <tr>
     <td class="panel-b">
       <span class="b" style="font-size:9.5px;">{{ invoice.buyer_name }}</span><br>
-      {{ invoice.buyer_address|linebreaksbr }}<br>
+      {% if invoice.buyer_address %}{{ invoice.buyer_address|linebreaksbr }}<br>{% endif %}
       <span class="muted">State:</span> {{ invoice.buyer_state_display }}<br>
       {% if invoice.buyer_phone %}<span class="muted">Phone:</span> {{ invoice.buyer_phone }}<br>{% endif %}
       {% if invoice.buyer_email %}<span class="muted">Email:</span> {{ invoice.buyer_email }}<br>{% endif %}

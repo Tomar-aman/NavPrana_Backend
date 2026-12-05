@@ -33,7 +33,8 @@ class OfflineOrderForm(PanelModelForm):
         super().__init__(*args, **kwargs)
         self.fields['notes'].widget.attrs['rows'] = 3
         self.fields['phone'].widget.attrs['inputmode'] = 'tel'
-        self.fields['buyer_gstin'].widget.attrs['placeholder'] = '23ABCDE1234F1Z5'
+        self.fields['buyer_gstin'].widget.attrs['placeholder'] = 'Leave blank unless the buyer is a business'
+        self.fields['customer_name'].widget.attrs['placeholder'] = 'Walk-in customer'
         self.fields['state_code'].choices = [('', 'Choose state')] + list(self.fields['state_code'].choices)[1:]
 
     def clean_buyer_gstin(self):

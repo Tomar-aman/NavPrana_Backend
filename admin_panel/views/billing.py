@@ -129,7 +129,7 @@ class OfflineOrderDetailView(ResourceDetailView):
         context = super().get_context_data(**kwargs)
         offline = self.object
         user = self.request.user
-        documents = list(offline.invoices.order_by('doc_type', 'sequence'))
+        documents = list(offline.invoices.order_by('doc_type', 'issue_date', 'sequence'))
         invoice = next((d for d in documents if d.doc_type == Invoice.TYPE_INVOICE), None)
         preview, preview_error = None, ''
         if invoice is None and offline.status != 'cancelled':
@@ -263,7 +263,7 @@ class InvoiceDetailView(ResourceDetailView):
             source_url = registry.get('offline-orders').url('detail', invoice.offline_order_id)
         context.update({
             'lines': list(invoice.lines.all()),
-            'credit_notes': list(invoice.credit_notes.order_by('sequence')) if not invoice.is_credit_note else [],
+            'credit_notes': list(invoice.credit_notes.order_by('issue_date', 'sequence')) if not invoice.is_credit_note else [],
             'creditable': invoice.creditable_amount() if not invoice.is_credit_note else 0,
             'can_credit': self.request.user.has_perm('invoicing.add_invoice') and not invoice.is_credit_note,
             'credit_form': CreditNoteForm(),

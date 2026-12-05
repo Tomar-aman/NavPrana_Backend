@@ -73,15 +73,17 @@ class InvoiceSettings(models.Model):
     email = models.EmailField(_('email'), blank=True)
     phone = models.CharField(_('phone'), max_length=30, blank=True)
 
-    # Prefix + '/26-27/' + 6 digits must fit GST's 16-character limit.
+    # Numbers are letters and digits only: prefix + YYMM + 5-digit counter
+    # (NP261200001), well inside GST's 16-character limit.
     invoice_prefix = models.CharField(
         _('invoice prefix'), max_length=3, default='NP',
-        validators=[RegexValidator(r'^[A-Z0-9]{1,3}$', 'Use 1-3 capital letters or digits.')],
-        help_text=_('Printed before every invoice number, e.g. NP → NP/26-27/000001'),
+        validators=[RegexValidator(r'^[A-Z]{1,3}$', 'Use 1-3 capital letters.')],
+        help_text=_('Printed before every invoice number, e.g. NP → NP261200001 (Dec 2026, no. 1)'),
     )
     credit_note_prefix = models.CharField(
         _('credit note prefix'), max_length=3, default='CN',
-        validators=[RegexValidator(r'^[A-Z0-9]{1,3}$', 'Use 1-3 capital letters or digits.')],
+        validators=[RegexValidator(r'^[A-Z]{1,3}$', 'Use 1-3 capital letters.')],
+        help_text=_('e.g. CN → CN261200001'),
     )
     auto_issue_from = models.DateTimeField(
         _('issue automatically for orders placed from'),
@@ -185,17 +187,23 @@ class OfflineOrder(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='offline_orders', verbose_name=_('linked website customer'),
     )
-    customer_name = models.CharField(_('customer / business name'), max_length=200)
-    phone = models.CharField(_('phone'), max_length=20)
+    customer_name = models.CharField(
+        _('customer name'), max_length=200, blank=True,
+        help_text=_('Leave blank for a walk-in customer.'),
+    )
+    phone = models.CharField(_('phone'), max_length=20, blank=True)
     email = models.EmailField(_('email'), blank=True)
-    address_line1 = models.CharField(_('address line 1'), max_length=255)
+    address_line1 = models.CharField(_('address line 1'), max_length=255, blank=True)
     address_line2 = models.CharField(_('address line 2'), max_length=255, blank=True)
-    city = models.CharField(_('city'), max_length=100)
-    state_code = models.CharField(_('state'), max_length=2, choices=STATE_CHOICES)
-    postal_code = models.CharField(_('PIN code'), max_length=10)
+    city = models.CharField(_('city'), max_length=100, blank=True)
+    state_code = models.CharField(
+        _('state'), max_length=2, choices=STATE_CHOICES, default='23',
+        help_text=_('Where the goods are delivered. For a counter sale, the shop\'s state.'),
+    )
+    postal_code = models.CharField(_('PIN code'), max_length=10, blank=True)
     buyer_gstin = models.CharField(
-        _('buyer GSTIN'), max_length=15, blank=True,
-        help_text=_('Fill in for a business buyer; the invoice becomes B2B.'),
+        _('buyer GSTIN (optional)'), max_length=15, blank=True,
+        help_text=_('Only if the buyer is a GST-registered business. Leave blank for everyone else.'),
     )
 
     status = models.CharField(_('status'), max_length=20, choices=STATUS_CHOICES, default='draft', db_index=True)
@@ -230,7 +238,7 @@ class OfflineOrder(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'{self.reference} · {self.customer_name}'
+        return f'{self.reference} · {self.customer_name or "Walk-in customer"}'
 
     @property
     def reference(self):
@@ -326,6 +334,9 @@ class Invoice(models.Model):
     doc_type = models.CharField(_('type'), max_length=20, choices=DOC_TYPE_CHOICES, default=TYPE_INVOICE, db_index=True)
     number = models.CharField(_('number'), max_length=16, unique=True)
     financial_year = models.CharField(_('financial year'), max_length=5, db_index=True)
+    # YYMM of the issue date; the counter restarts every month. Blank on
+    # documents issued before month-wise numbering.
+    period = models.CharField(_('period'), max_length=4, blank=True, default='')
     sequence = models.PositiveIntegerField(_('sequence'))
     issue_date = models.DateField(_('date'), db_index=True)
     channel = models.CharField(_('channel'), max_length=10, choices=CHANNEL_CHOICES, db_index=True)
@@ -380,7 +391,7 @@ class Invoice(models.Model):
         ordering = ['-issue_date', '-sequence']
         constraints = [
             models.UniqueConstraint(
-                fields=['doc_type', 'financial_year', 'sequence'], name='uniq_invoice_series_number',
+                fields=['doc_type', 'financial_year', 'period', 'sequence'], name='uniq_invoice_series_number_v2',
             ),
             models.UniqueConstraint(
                 fields=['order'], condition=Q(doc_type='invoice', order__isnull=False),

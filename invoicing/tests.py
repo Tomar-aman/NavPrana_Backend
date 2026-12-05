@@ -152,7 +152,8 @@ class WebsiteOrderInvoiceTests(InvoiceFixtureMixin, TestCase):
         order = self.make_order(payment_status='paid', status='accepted')
         with self.captureOnCommitCallbacks(execute=True):
             invoice = issue_order_invoice(order)
-        self.assertRegex(invoice.number, r'^NP/\d\d-\d\d/000001$')
+        self.assertRegex(invoice.number, r'^NP\d{4}00001$')
+        self.assertTrue(invoice.number.isalnum())
         self.assertEqual(invoice.grand_total, order.final_amount)
         self.assertEqual(invoice.supply_type, 'intra')
         self.assertEqual(invoice.lines.count(), 2)
@@ -193,7 +194,7 @@ class WebsiteOrderInvoiceTests(InvoiceFixtureMixin, TestCase):
         notes = Invoice.objects.credit_notes().filter(original_invoice=invoice)
         self.assertEqual(notes.count(), 1)
         note = notes.get()
-        self.assertRegex(note.number, r'^CN/\d\d-\d\d/000001$')
+        self.assertRegex(note.number, r'^CN\d{4}00001$')
         self.assertEqual(note.grand_total, invoice.grand_total)
         self.assertEqual(note.cgst, invoice.cgst)
         self.assertEqual(invoice.creditable_amount(), 0)
@@ -593,3 +594,52 @@ class RebuildPdfCommandTests(InvoiceFixtureMixin, TestCase):
         self.assertTrue(invoice.pdf.name)
         self.assertNotEqual(invoice.pdf.name, old_name)
         self.assertEqual(invoice.grand_total, total)
+
+
+
+class MonthlyNumberingTests(InvoiceFixtureMixin, TestCase):
+    def test_counter_restarts_each_month(self):
+        from .services import _create_document, _format_number, period_for
+        self.assertEqual(period_for(date(2026, 12, 5)), '2612')
+        self.assertEqual(_format_number('NP', '2612', 1), 'NP261200001')
+        offline_a = OfflineOrder.objects.create(state_code='23')
+        OfflineOrderItem.objects.create(offline_order=offline_a, product=self.p1, quantity=1, unit_price=D('1499'))
+        offline_a.recalculate()
+        offline_b = OfflineOrder.objects.create(state_code='23')
+        OfflineOrderItem.objects.create(offline_order=offline_b, product=self.p1, quantity=1, unit_price=D('1499'))
+        offline_b.recalculate()
+        today = date.today()
+        first_of_month = today.replace(day=1)
+        last_month = first_of_month - timedelta(days=1)
+        older = issue_offline_invoice(offline_a, issue_date=last_month)
+        newer = issue_offline_invoice(offline_b, issue_date=today)
+        self.assertEqual(older.number, f'NP{period_for(last_month)}00001')
+        self.assertEqual(newer.number, f'NP{period_for(today)}00001')
+
+    def test_prefix_must_be_letters(self):
+        settings_obj = InvoiceSettings.load()
+        settings_obj.invoice_prefix = 'N1'
+        with self.assertRaises(ValidationError):
+            settings_obj.full_clean()
+
+
+class WalkInOfflineTests(InvoiceFixtureMixin, TestCase):
+    def test_walk_in_customer_needs_nothing_but_products(self):
+        offline = OfflineOrder.objects.create()
+        OfflineOrderItem.objects.create(offline_order=offline, product=self.p1, quantity=2, unit_price=D('1499'))
+        offline.recalculate()
+        invoice = issue_offline_invoice(offline)
+        self.assertEqual(invoice.buyer_name, 'Walk-in customer')
+        self.assertEqual(invoice.supply_type, 'intra')
+        self.assertFalse(invoice.is_b2b)
+        self.assertTrue(render_invoice_pdf(invoice).startswith(b'%PDF'))
+
+    def test_big_b2c_bill_needs_name_and_address(self):
+        offline = OfflineOrder.objects.create()
+        OfflineOrderItem.objects.create(offline_order=offline, product=self.p1, quantity=40, unit_price=D('1499'))
+        offline.recalculate()
+        with self.assertRaises(InvoiceError):
+            issue_offline_invoice(offline)
+        offline.customer_name, offline.address_line1, offline.city = 'Sharma Sweets', '4 MG Road', 'Gwalior'
+        offline.save()
+        self.assertIsNotNone(issue_offline_invoice(offline))
