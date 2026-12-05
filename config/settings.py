@@ -83,7 +83,6 @@ INSTALLED_APPS = [
     'public_data',
     'whatsapp',
     'invoicing',
-    # 'notification',
     
 ]
 

@@ -1,6 +1,7 @@
 # Environment variables
 .env
 .env.*
+!.env.example
 .venv
 env/
 venv/
@@ -43,3 +44,7 @@ logs/
 
 # Celery
 celerybeat-schedule
+# Local data dumps (contain customer data)
+db_backup.json
+*.dump
+staticfiles/

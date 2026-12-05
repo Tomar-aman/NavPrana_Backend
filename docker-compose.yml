@@ -1,0 +1,53 @@
+# Runs web (gunicorn), Celery worker, Celery beat and Redis.
+# PostgreSQL stays on the server: set DB_HOST in .env (see .env.example).
+x-app: &app
+  build: .
+  image: navprana-backend
+  env_file: .env
+  environment:
+    # Containers talk to Redis by service name, whatever .env says.
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/0
+    CACHE_URL: redis://redis:6379/1
+  extra_hosts:
+    # Lets DB_HOST=host.docker.internal reach Postgres on this server.
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./media:/app/media
+    - ./private_media:/app/private_media
+    - ./logs:/app/logs
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *app
+    command: ["web"]
+    ports:
+      # Only on localhost: put nginx (or another proxy) in front.
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+
+  beat:
+    <<: *app
+    command: ["beat"]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  redis-data:
