@@ -1,11 +1,11 @@
 {% autoescape off %}
-Order Shipped - Order #{{ order.id }}
+Order Shipped - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Great news! Your order has been shipped!
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 {% if courier_label %}Courier: {{ courier_label }}
 {% endif %}{% if tracking_number %}Tracking Number: {{ tracking_number }}
 {% endif %}{% if tracking_url %}Track on {{ courier_label }}: {{ tracking_url }}

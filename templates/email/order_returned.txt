@@ -1,11 +1,11 @@
 {% autoescape off %}
-We Have Received Your Return - Order #{{ order.id }}
+We Have Received Your Return - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Your returned order has reached us.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 
 If a refund is due, it goes back to your original payment method once the return has been checked.
 

@@ -1,11 +1,11 @@
 {% autoescape off %}
-Payment Failed - Order #{{ order.id }}
+Payment Failed - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Unfortunately, your payment could not be processed.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 Error: {{ error_message }}
 
 Please try again or use a different payment method. If the issue persists, please contact our support team.

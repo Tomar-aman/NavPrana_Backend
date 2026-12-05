@@ -643,3 +643,21 @@ class WalkInOfflineTests(InvoiceFixtureMixin, TestCase):
         offline.customer_name, offline.address_line1, offline.city = 'Sharma Sweets', '4 MG Road', 'Gwalior'
         offline.save()
         self.assertIsNotNone(issue_offline_invoice(offline))
+
+
+class OrderNumberTests(InvoiceFixtureMixin, TestCase):
+    def test_orders_get_a_non_numeric_public_number(self):
+        order = self.make_order(payment_status='paid')
+        self.assertRegex(order.order_number, r'^OD\d{4}[A-HJ-NP-Z2-9]{6}$')
+        self.assertNotEqual(order.order_number, self.make_order().order_number)
+        invoice = issue_order_invoice(order)
+        self.assertEqual(invoice.source_reference, f'Order {order.order_number}')
+        self.assertNotIn(str(order.pk), invoice.source_reference.replace(order.order_number, ''))
+
+    def test_number_survives_later_saves(self):
+        order = self.make_order()
+        number = order.order_number
+        order.status = 'processing'
+        order.save()
+        order.refresh_from_db()
+        self.assertEqual(order.order_number, number)

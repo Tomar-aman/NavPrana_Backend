@@ -1,11 +1,11 @@
 {% autoescape off %}
-Payment Successful - Order #{{ order.id }}
+Payment Successful - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Great news! Your payment has been processed successfully.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 Transaction ID: {{ transaction_id }}
 Amount Paid: ₹{{ order.final_amount }}
 Date: {{ order.updated_at|date:"F d, Y H:i" }}

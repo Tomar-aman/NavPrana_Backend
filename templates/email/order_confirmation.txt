@@ -1,12 +1,12 @@
 {% autoescape off %}
-Order Confirmation - Order #{{ order.id }}
+Order Confirmation - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Thank you for your order! We've received your order and will start processing it right away.
 
 Order Details:
-- Order Number: #{{ order.id }}
+- Order Number: {{ order.order_number }}
 - Order Date: {{ order.created_at|date:"F d, Y" }}
 - Total Amount: ₹{{ order.final_amount }}
 

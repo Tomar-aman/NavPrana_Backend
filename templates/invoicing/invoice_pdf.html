@@ -67,7 +67,7 @@
 <table>
   <tr>
     <td width="58%">
-      {% if logo_path %}<img src="{{ logo_path }}" width="118"><br>{% endif %}
+      {% if logo_path %}<p style="margin:0; padding-bottom:10px;"><img src="{{ logo_path }}" width="118"></p>{% endif %}
       <span class="seller-name">{{ seller.legal_name }}</span><br>
       {{ seller.address|linebreaksbr }}<br>
       GSTIN: <span class="b">{{ seller.gstin }}</span> &nbsp;|&nbsp; State: {{ seller.state }}<br>

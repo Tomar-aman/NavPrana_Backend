@@ -57,7 +57,7 @@ def send_order_confirmation_email(self, order_id):
         
         # Create email
         email = EmailMultiAlternatives(
-            subject=f'Order Confirmation - Order #{order.id}',
+            subject=f'Order Confirmation - Order {order.order_number}',
             body=text_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[order.user.email]
@@ -109,7 +109,7 @@ def send_payment_success_email(self, order_id, transaction_id):
         
         # Create email
         email = EmailMultiAlternatives(
-            subject=f'Payment Successful - Order #{order.id}',
+            subject=f'Payment Successful - Order {order.order_number}',
             body=text_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[order.user.email]
@@ -161,7 +161,7 @@ def send_payment_failed_email(self, order_id, error_message=None):
         
         # Create email
         email = EmailMultiAlternatives(
-            subject=f'Payment Failed - Order #{order.id}',
+            subject=f'Payment Failed - Order {order.order_number}',
             body=text_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[order.user.email]
@@ -213,7 +213,7 @@ def send_order_status_email(self, log_id):
             tracking_url=order.tracking_url,
         )
         email = EmailMultiAlternatives(
-            subject=subject.format(id=order.id),
+            subject=subject.format(id=order.id, number=order.order_number),
             body=render_to_string(f'{template}.txt', context),
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[log.recipient],
@@ -277,8 +277,8 @@ def send_invoice_email(self, order_id):
         # Create email with attachment
         email = EmailMultiAlternatives(
             subject=(
-                f'Invoice {tax_invoice.number} - Order #{order.id}' if tax_invoice is not None
-                else f'Invoice - Order #{order.id}'
+                f'Invoice {tax_invoice.number} - Order {order.order_number}' if tax_invoice is not None
+                else f'Invoice - Order {order.order_number}'
             ),
             body=text_message,
             from_email=settings.DEFAULT_FROM_EMAIL,

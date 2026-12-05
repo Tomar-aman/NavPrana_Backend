@@ -1,11 +1,11 @@
 {% autoescape off %}
-Order Delivered - Order #{{ order.id }}
+Order Delivered - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 Your order has been delivered! We hope you're happy with your purchase.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 
 Please leave a review and let us know about your experience.
 

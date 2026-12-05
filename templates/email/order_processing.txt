@@ -1,11 +1,11 @@
 {% autoescape off %}
-Your Order Is Being Prepared - Order #{{ order.id }}
+Your Order Is Being Prepared - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
 We are packing your order and getting it ready to ship.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 
 We will email you the courier and tracking details as soon as it ships.
 

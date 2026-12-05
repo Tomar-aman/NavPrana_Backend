@@ -1,11 +1,11 @@
 {% autoescape off %}
-Invoice - Order #{{ order.id }}
+Invoice - Order {{ order.order_number }}
 
 Hello {{ user.first_name }},
 
-Please find attached your invoice for Order #{{ order.id }}.
+Please find attached your invoice for Order {{ order.order_number }}.
 
-Order Number: #{{ order.id }}
+Order Number: {{ order.order_number }}
 Total Amount: ₹{{ order.final_amount }}
 Date: {{ order.created_at|date:"F d, Y" }}
 

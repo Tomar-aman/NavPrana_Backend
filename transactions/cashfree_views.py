@@ -105,7 +105,7 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 )
 
                 if payment_method == 'cod':
-                    transaction_order_id = f"NAV_COD_ORDER_{order.id}"
+                    transaction_order_id = order.order_number
                     transaction_log = TransactionLog.create_cod_transaction(
                         order=order,
                         order_id=transaction_order_id,
@@ -120,13 +120,14 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                     return Response({
                         'success': True,
                         'order_id': order.id,
+                        'order_number': order.order_number,
                         'transaction_id': transaction_log.transaction_order_id,
                         'payment_method': 'cod',
                         'payment_status': order.payment_status,
                         'requires_online_payment': False,
                         'message': 'COD order created successfully',
                         'order_summary': {
-                            'order_number': order.id,
+                            'order_number': order.order_number,
                             'total_amount': float(order.total_amount),
                             'discount_amount': float(order.discount_amount),
                             'tax_amount': float(order.tax_amount),
@@ -165,7 +166,7 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 
                 # Create Cashfree order
                 payment_response = cashfree_service.create_order(
-                    order_id=f"NAV_ORDER_{order.id}",
+                    order_id=order.order_number,
                     # order_id=f"NAV_ORDER_{order.id}_{order.created_at.timestamp()}",
                     amount=order.final_amount,
                     customer_details=customer_details,
@@ -198,13 +199,14 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 return Response({
                     'success': True,
                     'order_id': order.id,
+                    'order_number': order.order_number,
                     'transaction_id': payment_response['order_id'],
                     'payment_method': 'cashfree',
                     'payment_session_id': payment_response['payment_session_id'],
                     # 'payment_url': payment_url,
                     # 'order_token': payment_response.get('order_token'),  # For SDK integration
                     'order_summary': {
-                        'order_number': order.id,
+                        'order_number': order.order_number,
                         'total_amount': float(order.total_amount),
                         'discount_amount': float(order.discount_amount),
                         'tax_amount': float(order.tax_amount),

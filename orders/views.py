@@ -45,6 +45,7 @@ class MyOrdersView(GenericAPIView):
         if search_query:
             queryset = queryset.filter(
                 Q(id__icontains=search_query) |
+                Q(order_number__icontains=search_query) |
                 Q(items__product__name__icontains=search_query) |
                 Q(status__icontains=search_query) |
                 Q(transaction_id__icontains=search_query)

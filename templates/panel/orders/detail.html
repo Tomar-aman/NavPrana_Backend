@@ -82,7 +82,7 @@
                 order, so shipping and any COD fee follow the new subtotal.
               </p>
               <button type="submit" class="btn btn--primary" data-loading="Saving…"
-                      data-confirm="Update the items on order #{{ object.pk }}?">
+                      data-confirm="Update the items on order {{ object.order_number }}?">
                 {% panel_icon 'check' 16 %} Save items
               </button>
             </div>
@@ -197,7 +197,7 @@
               {% csrf_token %}
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
               <button type="submit" class="btn btn--subtle btn--block" data-loading="Issuing…"
-                      data-confirm="Issue a GST invoice for order #{{ object.pk }} now? It takes the next number and cannot be edited.">
+                      data-confirm="Issue a GST invoice for order {{ object.order_number }} now? It takes the next number and cannot be edited.">
                 {% panel_icon 'file' 15 %} Generate invoice
               </button>
             </form>
@@ -259,7 +259,7 @@
               {% if value != object.payment_method %}
                 <button type="submit" name="payment_method" value="{{ value }}"
                         class="chip chip--action" data-loading="…"
-                        data-confirm="Move order #{{ object.pk }} to {{ label }}?">
+                        data-confirm="Move order {{ object.order_number }} to {{ label }}?">
                   {{ label }}
                 </button>
               {% endif %}
@@ -278,7 +278,7 @@
             {% for value, label, tone in status_choices %}
               {% if value != object.status and value != 'shipped' %}
                 <button type="submit" name="status" value="{{ value }}" class="chip chip--action chip--{{ tone }}"
-                        data-confirm="Move order #{{ object.pk }} to {{ label }}?" data-loading="…">
+                        data-confirm="Move order {{ object.order_number }} to {{ label }}?" data-loading="…">
                   {{ label }}
                 </button>
               {% endif %}
@@ -306,7 +306,7 @@
               {% csrf_token %}
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
               <button type="submit" class="btn btn--subtle btn--block" data-loading="Sending…"
-                      data-confirm="Email {{ object.user.email }} about order #{{ object.pk }} being {{ object.get_status_display|lower }}?">
+                      data-confirm="Email {{ object.user.email }} about order {{ object.order_number }} being {{ object.get_status_display|lower }}?">
                 {% panel_icon 'mail' 15 %} Send {{ object.get_status_display }} email
               </button>
             </form>

@@ -22,12 +22,12 @@ logger = logging.getLogger(__name__)
 #: missing here have nothing to tell the customer: ``pending`` is an order
 #: still waiting on payment, and a failed payment has its own email.
 STATUS_EMAILS = {
-    'accepted': ('Order Confirmed - Order #{id}', 'email/order_confirmation'),
-    'processing': ('Your Order Is Being Prepared - Order #{id}', 'email/order_processing'),
-    'shipped': ('Your Order Shipped - Order #{id}', 'email/order_shipped'),
-    'delivered': ('Order Delivered - Order #{id}', 'email/order_delivered'),
-    'cancelled': ('Order Cancelled - Order #{id}', 'email/order_cancelled'),
-    'returned': ('Return Received - Order #{id}', 'email/order_returned'),
+    'accepted': ('Order Confirmed - Order {number}', 'email/order_confirmation'),
+    'processing': ('Your Order Is Being Prepared - Order {number}', 'email/order_processing'),
+    'shipped': ('Your Order Shipped - Order {number}', 'email/order_shipped'),
+    'delivered': ('Order Delivered - Order {number}', 'email/order_delivered'),
+    'cancelled': ('Order Cancelled - Order {number}', 'email/order_cancelled'),
+    'returned': ('Return Received - Order {number}', 'email/order_returned'),
 }
 
 

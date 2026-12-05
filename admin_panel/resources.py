@@ -106,7 +106,7 @@ class OrderResource(PanelResource):
         return Order.objects.all()
 
     def object_title(self, obj):
-        return f'Order #{obj.pk}'
+        return f'Order {obj.order_number}'
 
     def save_form(self, form, request, created):
         # The form has already copied the new status onto the instance, so the
@@ -177,7 +177,7 @@ registry.register(
         # row no payment gateway knows about, so creation stays disabled.
         can_add=False,
         columns=(
-            Column('id', 'Order', kind='text', prefix='#', is_link=True, sort_field='id'),
+            Column('order_number', 'Order', kind='text', is_link=True, sort_field='created_at'),
             Column('user.email', 'Customer', sort_field='user__email', truncate=32),
             Column('status', 'Status', kind='badge', tones=ORDER_STATUS_TONES),
             Column('payment_status', 'Payment', kind='badge', tones=PAYMENT_STATUS_TONES),
@@ -188,10 +188,10 @@ registry.register(
             Column('created_at', 'Placed', kind='datetime'),
         ),
         search_fields=(
-            'id__exact_int', 'user__email', 'user__first_name', 'user__last_name',
+            'order_number', 'id__exact_int', 'user__email', 'user__first_name', 'user__last_name',
             'awb_number', 'transaction_id',
         ),
-        search_hint='Order #, customer, AWB or transaction ID',
+        search_hint='Order number, customer, AWB or transaction ID',
         filters=(
             ChoiceFilter('status', 'Status', Order.STATUS_CHOICES),
             ChoiceFilter('payment_status', 'Payment status', Order.PAYMENT_STATUS_CHOICES),

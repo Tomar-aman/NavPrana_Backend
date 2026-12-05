@@ -96,7 +96,7 @@ class TransactionLogSerializer(serializers.ModelSerializer):
     """Serializer for transaction log"""
     payment_method_display = serializers.CharField(source='get_payment_method_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    order_number = serializers.IntegerField(source='order.id', read_only=True)
+    order_number = serializers.CharField(source='order.order_number', read_only=True)
     
     class Meta:
         model = TransactionLog
@@ -169,6 +169,7 @@ class OrderListSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             'id',
+            'order_number',
             'status',
             'status_display',
             'payment_status',
@@ -236,6 +237,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             'id',
+            'order_number',
             'status',
             'status_display',
             'payment_status',

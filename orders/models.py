@@ -9,6 +9,24 @@ from product.models import Product
 from users.models import UserAddress
 from .couriers import COURIER_CHOICES, build_tracking_url, get_courier
 
+#: No 0/O or 1/I, so a number read out over the phone cannot be misheard.
+ORDER_NUMBER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+
+def generate_order_number(moment=None):
+    """A fresh, unused order number: OD + YYMM + 6 random characters."""
+    import secrets
+    from django.utils import timezone
+
+    from zoneinfo import ZoneInfo
+    moment = timezone.localtime(moment or timezone.now(), ZoneInfo('Asia/Kolkata'))
+    stem = f'OD{moment:%y%m}'
+    while True:
+        candidate = stem + ''.join(secrets.choice(ORDER_NUMBER_ALPHABET) for _ in range(6))
+        if not Order.objects.filter(order_number=candidate).exists():
+            return candidate
+
+
 class Order(models.Model):
     # Fees and thresholds used to live here as constants, with the storefront
     # keeping its own copy of each — they had drifted apart once already. They
@@ -177,6 +195,13 @@ class Order(models.Model):
         auto_now=True
     )
     
+    # What customers, emails, invoices and the gateway see. The numeric pk
+    # stays internal: it gives away order volume and is trivially guessable.
+    order_number = models.CharField(
+        _('order number'), max_length=16, unique=True, editable=False,
+        help_text=_('OD + YYMM + 6 random letters/digits, e.g. OD2612K7Q4XZ'),
+    )
+
     transaction_id = models.CharField(
         _('transaction ID'),
         max_length=255,
@@ -216,7 +241,7 @@ class Order(models.Model):
         ordering = ['-created_at']
     
     def __str__(self):
-        return f"Order #{self.id} - {self.user.username} - ₹{self.final_amount} - {self.status}"
+        return f"Order {self.order_number} - {self.user.username} - ₹{self.final_amount} - {self.status}"
     
     def calculate_discount(self):
         """Calculate discount amount based on coupon"""
@@ -398,6 +423,8 @@ class Order(models.Model):
         # Use reprice() when a recalculation is genuinely what you want.
         if self._state.adding:
             self.price()
+        if not self.order_number:
+            self.order_number = generate_order_number()
 
         super().save(*args, **kwargs)
 
@@ -661,7 +688,7 @@ class OrderItem(models.Model):
         ordering = ['order', 'created_at']
 
     def __str__(self):
-        return f"{self.quantity}x {self.product.name} in Order #{self.order.id}"
+        return f"{self.quantity}x {self.product.name} in Order {self.order.order_number}"
 
     def save(self, *args, **kwargs):
         if self.quantity < 1:
@@ -723,4 +750,4 @@ class OrderEmailLog(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'{self.get_status_display()} email for Order #{self.order_id} ({self.state})'
+        return f'{self.get_status_display()} email for Order {self.order.order_number} ({self.state})'

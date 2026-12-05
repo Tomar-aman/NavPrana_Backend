@@ -256,11 +256,11 @@ def _order_buyer(order):
     address = order.address
     user = order.user
     if address is None:
-        raise InvoiceError(f'Order #{order.pk} has no shipping address.')
+        raise InvoiceError(f'Order {order.order_number} has no shipping address.')
     state_code = address.state_code or state_code_from_name(address.state)
     if state_code not in STATE_NAMES:
         raise InvoiceError(
-            f'Cannot tell which state "{address.state}" is on order #{order.pk}. '
+            f'Cannot tell which state "{address.state}" is on order {order.order_number}. '
             'Correct the state on the address, then issue the invoice.'
         )
     lines = [address.address_line1, address.address_line2,
@@ -286,7 +286,7 @@ def order_tax_result(order):
     """The tax breakdown an invoice for this order would carry."""
     items = list(order.items.select_related('product__category'))
     if not items:
-        raise InvoiceError(f'Order #{order.pk} has no items.')
+        raise InvoiceError(f'Order {order.order_number} has no items.')
     lines = [_product_line(item.product, item.quantity, item.price, force_inclusive=True) for item in items]
     if order.shipping_fee and order.shipping_fee > 0:
         lines.append(_charge_line('Delivery charges', order.shipping_fee))
@@ -302,7 +302,7 @@ def order_tax_result(order):
             target_total=order.final_amount,
         ), buyer
     except tax.TaxError as exc:
-        raise InvoiceError(f'Order #{order.pk}: {exc}') from exc
+        raise InvoiceError(f'Order {order.order_number}: {exc}') from exc
 
 
 def order_invoice_due(order):
@@ -370,7 +370,7 @@ def issue_order_invoice(order, issued_by=None, manual=False):
         if not order_invoice_due(order):
             return None
     elif order.status == 'failed' or order.status in REVERSED_ORDER_STATUSES:
-        raise InvoiceError(f'Order #{order.pk} is {order.get_status_display().lower()}; it cannot be invoiced.')
+        raise InvoiceError(f'Order {order.order_number} is {order.get_status_display().lower()}; it cannot be invoiced.')
 
     with transaction.atomic():
         # Lock the order so a webhook retry and a staff click cannot both issue.
@@ -388,7 +388,7 @@ def issue_order_invoice(order, issued_by=None, manual=False):
             issued_by=issued_by,
             order=order,
             payment_note=_order_payment_note(order),
-            source_reference=f'Order #{order.pk}',
+            source_reference=f'Order {order.order_number}',
         )
 
 

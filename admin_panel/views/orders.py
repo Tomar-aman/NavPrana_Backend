@@ -147,7 +147,7 @@ class OrderStatusUpdateView(OrderActionView):
         emailed = notify_status_change(order, previous_status, sent_by=request.user)
         messages.success(
             request,
-            f'Order #{order.pk} moved from {previous} to {order.get_status_display()}.'
+            f'Order {order.order_number} moved from {previous} to {order.get_status_display()}.'
             + (f' Emailing {emailed.recipient}.' if emailed else ''),
         )
         return redirect(back)
@@ -232,7 +232,7 @@ class OrderItemsUpdateView(OrderActionView):
         invalidate_alerts()
         messages.success(
             request,
-            f'Order #{order.pk} items updated. Total is now '
+            f'Order {order.order_number} items updated. Total is now '
             f'₹{order.final_amount} (was ₹{previous_total}).',
         )
         return redirect(back)
@@ -278,7 +278,7 @@ class OrderPaymentMethodUpdateView(OrderActionView):
         invalidate_alerts()
         messages.success(
             request,
-            f'Order #{order.pk} moved from {previous_label} to '
+            f'Order {order.order_number} moved from {previous_label} to '
             f'{order.get_payment_method_display()}. Total is now '
             f'₹{order.final_amount} (was ₹{previous_total}).',
         )
