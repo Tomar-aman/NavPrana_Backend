@@ -108,6 +108,18 @@ def _check_date_order(doc_type, issue_date, financial_year):
 # Building a document
 # ---------------------------------------------------------------------------
 
+_SIZE_WORDS = (('litres', 'l'), ('litre', 'l'), ('liters', 'l'), ('liter', 'l'), ('ltr', 'l'),
+               ('grams', 'g'), ('gram', 'g'), ('gms', 'g'), ('gm', 'g'))
+
+
+def _size_key(text):
+    """'1 Ltr' and '1L' compare equal, so a size already in the name is not repeated."""
+    text = text.lower()
+    for word, short in _SIZE_WORDS:
+        text = text.replace(word, short)
+    return ''.join(ch for ch in text if ch.isalnum())
+
+
 def _product_line(product, quantity, unit_price, force_inclusive=False):
     from product.models import Category
     gst = Category.gst_for(product.category if product else None)
@@ -117,7 +129,7 @@ def _product_line(product, quantity, unit_price, force_inclusive=False):
         gst['prices_include_gst'] = True
     name = (product.name or f'Product #{product.pk}') if product else 'Product'
     size = getattr(product, 'size', '') if product else ''
-    if size and size.lower() not in name.lower():
+    if size and _size_key(size) not in _size_key(name):
         name = f'{name} ({size})'
     return tax.LineInput(
         description=name,

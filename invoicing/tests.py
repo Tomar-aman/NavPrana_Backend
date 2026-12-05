@@ -568,3 +568,28 @@ class ReviewFixTests(InvoiceFixtureMixin, TestCase):
         settings_obj.invoice_prefix = 'NAVP'
         with self.assertRaises(ValidationError):
             settings_obj.full_clean()
+
+
+class InvoiceLayoutTests(TestCase):
+    def test_size_already_in_the_name_is_not_repeated(self):
+        from .services import _size_key
+        self.assertIn(_size_key('1L'), _size_key('Desi Cow A2 Bilona Ghee (1 Ltr)'))
+        self.assertIn(_size_key('500ml'), _size_key('Ghee (500 ml)'))
+        self.assertNotIn(_size_key('500ml'), _size_key('Desi Cow A2 Bilona Ghee (1 Ltr)'))
+
+    def test_rupee_font_is_bundled(self):
+        from .pdf import _font_paths
+        self.assertIsNotNone(_font_paths())
+
+
+class RebuildPdfCommandTests(InvoiceFixtureMixin, TestCase):
+    def test_rebuild_replaces_only_the_pdf(self):
+        from django.core.management import call_command
+        from .pdf import ensure_pdf
+        invoice = ensure_pdf(issue_order_invoice(self.make_order(payment_status='paid')))
+        old_name, total = invoice.pdf.name, invoice.grand_total
+        call_command('rebuild_invoice_pdfs', invoice.number, stdout=open('/dev/null', 'w'))
+        invoice.refresh_from_db()
+        self.assertTrue(invoice.pdf.name)
+        self.assertNotEqual(invoice.pdf.name, old_name)
+        self.assertEqual(invoice.grand_total, total)

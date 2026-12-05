@@ -74,6 +74,8 @@ def tax_summary(invoice):
         row['cgst'] += line.cgst
         row['sgst'] += line.sgst
         row['igst'] += line.igst
+    for row in groups.values():
+        row['tax'] = row['cgst'] + row['sgst'] + row['igst']
     return list(groups.values())
 
 
@@ -83,13 +85,30 @@ def _logo_path():
     return str(path) if path.exists() else ''
 
 
+def _font_paths():
+    """Noto Sans (bundled, OFL) so the rupee sign renders; the PDF base fonts lack it."""
+    from django.conf import settings
+    folder = settings.BASE_DIR / 'static' / 'fonts'
+    regular, bold = folder / 'NotoSans-Regular.ttf', folder / 'NotoSans-Bold.ttf'
+    if regular.exists() and bold.exists():
+        return {'regular': str(regular), 'bold': str(bold)}
+    return None
+
+
 def render_invoice_pdf(invoice):
+    fonts = _font_paths()
+    lines = list(invoice.lines.all())
     context = {
         'invoice': invoice,
+        'cur': '\u20b9' if fonts else 'Rs',
         'seller': invoice.seller,
-        'lines': list(invoice.lines.all()),
+        'lines': lines,
         'summary': tax_summary(invoice),
         'logo_path': _logo_path(),
+        'fonts': fonts,
+        'lines_total': sum((line.total for line in lines), Decimal('0.00')),
+        'lines_discount': sum((line.discount or Decimal('0.00') for line in lines), Decimal('0.00')),
+        'total_quantity': sum((line.quantity for line in lines if line.kind == 'goods'), Decimal('0')),
         'amount_words': amount_in_words(invoice.grand_total),
         'tax_words': amount_in_words(invoice.total_tax),
     }

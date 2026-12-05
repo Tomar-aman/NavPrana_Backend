@@ -4,106 +4,151 @@
 <meta charset="utf-8">
 <title>{{ invoice.get_doc_type_display }} {{ invoice.number }}</title>
 <style>
-  @page { size: A4; margin: 1.4cm 1.3cm 1.6cm 1.3cm; }
-  body { font-family: Helvetica, sans-serif; font-size: 9px; color: #222; }
+  {% if fonts %}
+  @font-face { font-family: NotoSans; src: url('{{ fonts.regular }}'); }
+  @font-face { font-family: NotoSans; src: url('{{ fonts.bold }}'); font-weight: bold; }
+  {% endif %}
+  @page {
+    size: A4; margin: 1.2cm 1.2cm 1.8cm 1.2cm;
+    @frame footer { -pdf-frame-content: page-foot; bottom: 0.7cm; margin-left: 1.2cm; margin-right: 1.2cm; height: 0.8cm; }
+  }
+  body { font-family: {% if fonts %}NotoSans{% else %}Helvetica{% endif %}; font-size: 8.5px; color: #1f2a24; line-height: 1.35; }
   table { width: 100%; border-collapse: collapse; }
   td, th { vertical-align: top; }
   .r { text-align: right; }
   .c { text-align: center; }
   .b { font-weight: bold; }
-  .muted { color: #666; }
-  .title { font-size: 16px; font-weight: bold; color: #1b4332; }
-  .head { border-bottom: 2px solid #1b4332; padding-bottom: 6px; }
-  .box { border: 1px solid #cfd8d3; padding: 6px; }
-  .box-h { font-weight: bold; color: #1b4332; font-size: 9.5px; padding-bottom: 3px; }
-  .lines th { background-color: #1b4332; color: #ffffff; padding: 4px 3px; font-size: 8px; }
-  .lines td { padding: 4px 3px; border-bottom: 1px solid #e2e2e2; font-size: 8.5px; }
-  .tot td { padding: 3px 4px; }
-  .grand td { border-top: 1.5px solid #1b4332; font-weight: bold; font-size: 11px; padding-top: 7px; padding-bottom: 3px; }
-  .sum th { background-color: #eef3f0; padding: 3px; font-size: 8px; border: 1px solid #cfd8d3; }
-  .sum td { padding: 3px; font-size: 8px; border: 1px solid #cfd8d3; }
-  .foot { font-size: 8px; color: #555; border-top: 1px solid #ccc; padding-top: 6px; }
+  .muted { color: #6b7570; }
+  .green { color: #1b4332; }
+
+  .doc-title { font-size: 17px; font-weight: bold; color: #1b4332; letter-spacing: 1px; }
+  .seller-name { font-size: 11px; font-weight: bold; color: #1b4332; }
+  .meta td { padding: 1.5px 0; font-size: 8.5px; }
+  .meta .k { color: #6b7570; text-align: right; padding-right: 6px; }
+  .meta .v { font-weight: bold; text-align: right; }
+  .rule { border-bottom: 2px solid #1b4332; height: 1px; }
+
+  .panel-h { background-color: #e7efe9; color: #1b4332; font-weight: bold; font-size: 7.5px;
+             padding: 4px 7px; border: 1px solid #c9d6ce; letter-spacing: 0.5px; }
+  .panel-b { padding: 6px 7px; border: 1px solid #c9d6ce; border-top: none; line-height: 1.5; }
+  .kv td { padding: 1px 0; font-size: 8.5px; }
+  .kv .k { color: #6b7570; width: 34%; }
+
+  .lines th { background-color: #1b4332; color: #ffffff; font-size: 7.5px; font-weight: bold;
+              padding: 5px 4px; vertical-align: middle; }
+  .lines td { padding: 5px 4px; border-bottom: 1px solid #e3e8e5; font-size: 8.5px; vertical-align: middle; }
+  .lines .alt td { background-color: #f6f9f7; }
+  .lines .foot td { background-color: #e7efe9; font-weight: bold; border-bottom: 1px solid #c9d6ce;
+                    border-top: 1px solid #c9d6ce; }
+
+  .sum th { background-color: #e7efe9; color: #1b4332; padding: 4px; font-size: 7.5px; border: 1px solid #c9d6ce; }
+  .sum td { padding: 4px; font-size: 8px; border: 1px solid #c9d6ce; }
+
+  .words { background-color: #f6f9f7; border: 1px solid #c9d6ce; padding: 6px 7px; }
+  .words .k { color: #6b7570; font-size: 7.5px; }
+
+  .tot td { padding: 4px 7px; font-size: 8.5px; border-bottom: 1px solid #e3e8e5; }
+  .grand { background-color: #1b4332; }
+  .grand td { color: #ffffff; font-weight: bold; font-size: 11px; padding: 7px; }
+  .note td { font-size: 7.5px; color: #6b7570; padding: 3px 7px; }
+
+  .decl { font-size: 7.5px; color: #4a5650; }
+  .sign-line { border-top: 1px solid #1f2a24; padding-top: 3px; }
+  #page-foot { font-size: 7px; color: #8a938e; text-align: center; }
 </style>
 </head>
 <body>
 
-<table class="head">
+<div id="page-foot">
+  {{ seller.legal_name }} &middot; GSTIN {{ seller.gstin }} &middot; {{ invoice.number }} &middot; Page <pdf:pagenumber> of <pdf:pagecount>
+</div>
+
+{# ---------- Header ---------- #}
+<table>
   <tr>
-    <td width="55%">
-      {% if logo_path %}<img src="{{ logo_path }}" width="120"><br>{% endif %}
-      <span class="b" style="font-size:11px;">{{ seller.legal_name }}</span><br>
+    <td width="58%">
+      {% if logo_path %}<img src="{{ logo_path }}" width="118"><br>{% endif %}
+      <span class="seller-name">{{ seller.legal_name }}</span><br>
       {{ seller.address|linebreaksbr }}<br>
-      GSTIN: <span class="b">{{ seller.gstin }}</span> &nbsp; State: {{ seller.state }}<br>
-      {% if seller.email %}{{ seller.email }}{% endif %}{% if seller.phone %} &nbsp; {{ seller.phone }}{% endif %}
+      GSTIN: <span class="b">{{ seller.gstin }}</span> &nbsp;|&nbsp; State: {{ seller.state }}<br>
+      {% if seller.email %}{{ seller.email }}{% endif %}{% if seller.email and seller.phone %} &nbsp;|&nbsp; {% endif %}{% if seller.phone %}{{ seller.phone }}{% endif %}
     </td>
-    <td width="45%" class="r">
-      <span class="title">{% if invoice.is_credit_note %}CREDIT NOTE{% else %}TAX INVOICE{% endif %}</span><br>
-      {% if not invoice.is_credit_note %}<span class="muted">Original for recipient</span><br>{% endif %}
-      <br>
-      {% if invoice.is_credit_note %}Credit note no.{% else %}Invoice no.{% endif %}: <span class="b">{{ invoice.number }}</span><br>
-      Date: <span class="b">{{ invoice.issue_date|date:"d M Y" }}</span><br>
-      {% if invoice.is_credit_note and invoice.original_invoice %}
-        Against invoice: <span class="b">{{ invoice.original_invoice.number }}</span> dated {{ invoice.original_invoice.issue_date|date:"d M Y" }}<br>
-        Reason: {{ invoice.reason }}<br>
-      {% endif %}
-      {% if invoice.source_reference %}Reference: {{ invoice.source_reference }}<br>{% endif %}
-      Place of supply: <span class="b">{{ invoice.place_of_supply_display }}</span><br>
-      Reverse charge: No
+    <td width="42%" class="r">
+      <span class="doc-title">{% if invoice.is_credit_note %}CREDIT NOTE{% else %}TAX INVOICE{% endif %}</span><br>
+      <span class="muted">{% if invoice.is_credit_note %}Issued under section 34, CGST Act{% else %}Original for recipient{% endif %}</span>
+      <table class="meta" style="margin-top:8px;">
+        <tr><td class="k" width="62%">{% if invoice.is_credit_note %}Credit note no.{% else %}Invoice no.{% endif %}</td><td class="v">{{ invoice.number }}</td></tr>
+        <tr><td class="k">{% if invoice.is_credit_note %}Note date{% else %}Invoice date{% endif %}</td><td class="v">{{ invoice.issue_date|date:"d M Y" }}</td></tr>
+        {% if invoice.is_credit_note and invoice.original_invoice %}
+          <tr><td class="k">Against invoice</td><td class="v">{{ invoice.original_invoice.number }}</td></tr>
+          <tr><td class="k">Invoice date</td><td class="v">{{ invoice.original_invoice.issue_date|date:"d M Y" }}</td></tr>
+        {% endif %}
+        {% if invoice.source_reference %}<tr><td class="k">Reference</td><td class="v">{{ invoice.source_reference }}</td></tr>{% endif %}
+        <tr><td class="k">Place of supply</td><td class="v">{{ invoice.place_of_supply_display }}</td></tr>
+        <tr><td class="k">Reverse charge</td><td class="v">No</td></tr>
+      </table>
     </td>
   </tr>
 </table>
+<div class="rule" style="margin-top:6px;"></div>
 
-<table style="margin-top:8px;">
+{# ---------- Buyer and supply ---------- #}
+<table style="margin-top:10px;">
   <tr>
-    <td width="50%" class="box">
-      <div class="box-h">Bill to / Ship to</div>
-      <span class="b">{{ invoice.buyer_name }}</span><br>
+    <td width="55%" class="panel-h">BILL TO / SHIP TO</td>
+    <td width="3%"></td>
+    <td width="42%" class="panel-h">SUPPLY DETAILS</td>
+  </tr>
+  <tr>
+    <td class="panel-b">
+      <span class="b" style="font-size:9.5px;">{{ invoice.buyer_name }}</span><br>
       {{ invoice.buyer_address|linebreaksbr }}<br>
-      State: {{ invoice.buyer_state_display }}<br>
-      {% if invoice.buyer_phone %}Phone: {{ invoice.buyer_phone }}<br>{% endif %}
-      {% if invoice.buyer_email %}Email: {{ invoice.buyer_email }}<br>{% endif %}
-      {% if invoice.buyer_gstin %}GSTIN: <span class="b">{{ invoice.buyer_gstin }}</span>{% else %}<span class="muted">Unregistered buyer (B2C)</span>{% endif %}
+      <span class="muted">State:</span> {{ invoice.buyer_state_display }}<br>
+      {% if invoice.buyer_phone %}<span class="muted">Phone:</span> {{ invoice.buyer_phone }}<br>{% endif %}
+      {% if invoice.buyer_email %}<span class="muted">Email:</span> {{ invoice.buyer_email }}<br>{% endif %}
+      <span class="muted">GSTIN:</span> {% if invoice.buyer_gstin %}<span class="b">{{ invoice.buyer_gstin }}</span>{% else %}Unregistered (B2C){% endif %}
     </td>
-    <td width="2%"></td>
-    <td width="48%" class="box">
-      <div class="box-h">Supply</div>
-      Type: {{ invoice.get_supply_type_display }}<br>
-      Channel: {{ invoice.get_channel_display }}<br>
-      {% if invoice.payment_note %}Payment: {{ invoice.payment_note }}<br>{% endif %}
-      All prices are inclusive of GST unless stated otherwise.
+    <td></td>
+    <td class="panel-b">
+      <span class="muted">Supply type:</span> {{ invoice.get_supply_type_display }}<br>
+      <span class="muted">Channel:</span> {{ invoice.get_channel_display }}<br>
+      {% if invoice.payment_note %}<span class="muted">Payment:</span> {{ invoice.payment_note }}<br>{% endif %}
+      {% if invoice.is_credit_note and invoice.reason %}<span class="muted">Reason:</span> {{ invoice.reason }}<br>{% endif %}
+      <span class="muted">Rates are inclusive of GST.</span>
     </td>
   </tr>
 </table>
 
-<table class="lines" style="margin-top:10px;">
+{# ---------- Line items ---------- #}
+<table class="lines" style="margin-top:12px;" repeat="1">
   <thead>
     <tr>
-      <th width="3%" class="c">#</th>
-      <th width="{% if invoice.is_intra_state %}23%{% else %}29%{% endif %}">Description</th>
-      <th width="8%" class="c">HSN</th>
+      <th width="4%" class="c">#</th>
+      <th width="{% if invoice.is_intra_state %}24%{% else %}30%{% endif %}">Item</th>
+      <th width="9%" class="c">HSN</th>
       <th width="8%" class="r">Qty</th>
-      <th width="9%" class="r">Rate (incl. GST)</th>
-      <th width="8%" class="r">Discount</th>
-      <th width="10%" class="r">Taxable value</th>
-      <th width="5%" class="r">GST %</th>
+      <th width="9%" class="r">Rate</th>
+      <th width="{% if invoice.is_intra_state %}6%{% else %}7%{% endif %}" class="r">Disc.</th>
+      <th width="10%" class="r">Taxable</th>
+      <th width="{% if invoice.is_intra_state %}5%{% else %}6%{% endif %}" class="r">GST</th>
       {% if invoice.is_intra_state %}
         <th width="8%" class="r">CGST</th>
         <th width="8%" class="r">SGST</th>
       {% else %}
-        <th width="10%" class="r">IGST</th>
+        <th width="8%" class="r">IGST</th>
       {% endif %}
-      <th width="10%" class="r">Total</th>
+      <th width="{% if invoice.is_intra_state %}9%{% else %}9%{% endif %}" class="r">Amount</th>
     </tr>
   </thead>
   <tbody>
     {% for line in lines %}
-      <tr>
+      <tr{% if forloop.counter|divisibleby:2 %} class="alt"{% endif %}>
         <td class="c">{{ line.position }}</td>
         <td>{{ line.description }}</td>
         <td class="c">{{ line.hsn_code }}</td>
         <td class="r">{{ line.quantity_display }}&nbsp;{{ line.uqc }}</td>
         <td class="r">{{ line.unit_price }}</td>
-        <td class="r">{% if line.discount %}{{ line.discount }}{% else %}-{% endif %}</td>
+        <td class="r">{% if line.discount %}{{ line.discount }}{% else %}&ndash;{% endif %}</td>
         <td class="r">{{ line.taxable_value }}</td>
         <td class="r">{{ line.gst_rate|floatformat:"-2" }}%</td>
         {% if invoice.is_intra_state %}
@@ -115,16 +160,35 @@
         <td class="r b">{{ line.total }}</td>
       </tr>
     {% endfor %}
+    <tr class="foot">
+      <td>&nbsp;</td>
+      <td>Total</td>
+      <td>&nbsp;</td>
+      <td class="r">{% if not invoice.is_credit_note %}{{ total_quantity|floatformat:"-2" }}{% else %}&nbsp;{% endif %}</td>
+      <td>&nbsp;</td>
+      <td class="r">{% if lines_discount %}{{ lines_discount }}{% else %}&nbsp;{% endif %}</td>
+      <td class="r">{{ invoice.taxable_value }}</td>
+      <td>&nbsp;</td>
+      {% if invoice.is_intra_state %}
+        <td class="r">{{ invoice.cgst }}</td>
+        <td class="r">{{ invoice.sgst }}</td>
+      {% else %}
+        <td class="r">{{ invoice.igst }}</td>
+      {% endif %}
+      <td class="r">{{ lines_total }}</td>
+    </tr>
   </tbody>
 </table>
 
-<table style="margin-top:10px;">
+{# ---------- Summary and totals ---------- #}
+<table style="margin-top:12px;">
   <tr>
-    <td width="56%">
+    <td width="57%">
       <table class="sum">
         <tr>
-          <th>HSN</th><th class="r">GST %</th><th class="r">Taxable value</th>
+          <th>HSN / SAC</th><th class="r">GST rate</th><th class="r">Taxable value</th>
           {% if invoice.is_intra_state %}<th class="r">CGST</th><th class="r">SGST</th>{% else %}<th class="r">IGST</th>{% endif %}
+          <th class="r">Total tax</th>
         </tr>
         {% for row in summary %}
           <tr>
@@ -132,40 +196,58 @@
             <td class="r">{{ row.gst_rate|floatformat:"-2" }}%</td>
             <td class="r">{{ row.taxable_value }}</td>
             {% if invoice.is_intra_state %}<td class="r">{{ row.cgst }}</td><td class="r">{{ row.sgst }}</td>{% else %}<td class="r">{{ row.igst }}</td>{% endif %}
+            <td class="r">{{ row.tax }}</td>
           </tr>
         {% endfor %}
       </table>
-      <p style="margin-top:8px;"><span class="b">Amount in words:</span> {{ amount_words }}</p>
-      <p><span class="b">Total GST:</span> {{ tax_words }}</p>
+
+      <div class="words" style="margin-top:8px;">
+        <span class="k">AMOUNT IN WORDS</span><br>
+        <span class="b">{{ amount_words }}</span>
+      </div>
+      <div class="words" style="margin-top:5px;">
+        <span class="k">TOTAL GST IN WORDS</span><br>
+        {{ tax_words }}
+      </div>
     </td>
     <td width="4%"></td>
-    <td width="40%">
+    <td width="39%">
       <table class="tot">
-        <tr><td>Taxable value</td><td class="r">Rs {{ invoice.taxable_value }}</td></tr>
+        <tr><td>Taxable value</td><td class="r">{{ cur }} {{ invoice.taxable_value }}</td></tr>
         {% if invoice.is_intra_state %}
-          <tr><td>CGST</td><td class="r">Rs {{ invoice.cgst }}</td></tr>
-          <tr><td>SGST</td><td class="r">Rs {{ invoice.sgst }}</td></tr>
+          <tr><td>CGST</td><td class="r">{{ cur }} {{ invoice.cgst }}</td></tr>
+          <tr><td>SGST</td><td class="r">{{ cur }} {{ invoice.sgst }}</td></tr>
         {% else %}
-          <tr><td>IGST</td><td class="r">Rs {{ invoice.igst }}</td></tr>
+          <tr><td>IGST</td><td class="r">{{ cur }} {{ invoice.igst }}</td></tr>
         {% endif %}
-        {% if invoice.round_off %}<tr><td>Round-off</td><td class="r">Rs {{ invoice.round_off }}</td></tr>{% endif %}
-        <tr class="grand"><td>{% if invoice.is_credit_note %}Credit amount{% else %}Grand total{% endif %}</td><td class="r">Rs {{ invoice.grand_total }}</td></tr>
-        {% if invoice.discount %}<tr><td colspan="2" class="muted">Includes discount of Rs {{ invoice.discount }}</td></tr>{% endif %}
+        {% if invoice.round_off %}<tr><td>Round-off</td><td class="r">{{ cur }} {{ invoice.round_off }}</td></tr>{% endif %}
       </table>
+      <table class="grand">
+        <tr>
+          <td>{% if invoice.is_credit_note %}Credit amount{% else %}Grand total{% endif %}</td>
+          <td class="r">{{ cur }} {{ invoice.grand_total }}</td>
+        </tr>
+      </table>
+      {% if invoice.discount %}
+        <table class="note"><tr><td>Includes a discount of {{ cur }} {{ invoice.discount }}</td></tr></table>
+      {% endif %}
     </td>
   </tr>
 </table>
 
-<table style="margin-top:22px;">
+{# ---------- Declaration and signature ---------- #}
+<table style="margin-top:26px;">
   <tr>
-    <td width="60%" class="foot">
-      {{ seller.footer_note|linebreaksbr }}<br>
-      We declare that this document shows the actual price of the goods described and that all particulars are true and correct.
+    <td width="58%" class="decl">
+      <span class="b green">Declaration</span><br>
+      We declare that this document shows the actual price of the goods described and that all particulars are true and correct.<br>
+      {% if seller.footer_note %}<span class="muted">{{ seller.footer_note|linebreaksbr }}</span>{% endif %}
     </td>
-    <td width="40%" class="r">
-      For <span class="b">{{ seller.legal_name }}</span><br><br><br>
-      {% if seller.signatory_name %}{{ seller.signatory_name }}<br>{% endif %}
-      Authorised signatory
+    <td width="8%"></td>
+    <td width="34%" class="r">
+      For <span class="b">{{ seller.legal_name }}</span>
+      <div style="height:34px;"></div>
+      <div class="sign-line">{% if seller.signatory_name %}{{ seller.signatory_name }} &middot; {% endif %}Authorised signatory</div>
     </td>
   </tr>
 </table>
