@@ -1,0 +1,128 @@
+{% extends 'panel/base.html' %}
+{% load panel_tags %}
+
+{% block page_actions %}
+  <a class="btn btn--ghost" href="{{ list_url }}">{% panel_icon 'chevron-left' 15 %} Back</a>
+  {% if source_url %}<a class="btn btn--subtle" href="{{ source_url }}">{% panel_icon 'cart' 15 %} {{ object.source_reference|default:"Order" }}</a>{% endif %}
+  <a class="btn btn--subtle" href="{{ pdf_url }}?download=1">{% panel_icon 'download' 15 %} Download</a>
+  <a class="btn btn--primary" href="{{ pdf_url }}" target="_blank" rel="noopener">{% panel_icon 'file' 15 %} Open PDF</a>
+{% endblock %}
+
+{% block content %}
+  <div class="order-head">
+    <span class="badge badge--{% if object.is_credit_note %}warning{% else %}success{% endif %} badge--lg">{{ object.get_doc_type_display }}</span>
+    <span class="badge badge--info badge--lg">{{ object.get_supply_type_display }}</span>
+    {% if object.is_b2b %}<span class="badge badge--purple badge--lg">B2B</span>{% endif %}
+    <span class="muted">Issued {{ object.issue_date|date:"j M Y" }}{% if object.issued_by %} by {{ object.issued_by.email }}{% endif %} · {{ object.get_channel_display }}</span>
+  </div>
+
+  <div class="order-grid">
+    <div class="stack">
+      {% if object.is_credit_note %}
+        <p class="hint">{% panel_icon 'bell' 15 %} Against invoice
+          <a href="{% url 'admin_panel:resource_detail' 'invoices' object.original_invoice_id %}">{{ object.original_invoice.number }}</a> · {{ object.reason }}</p>
+      {% endif %}
+      <section class="card card--flush">
+        <div class="card__head card__head--padded"><h2 class="card__title">Lines</h2><span class="muted">Place of supply: {{ object.place_of_supply_display }}</span></div>
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead>
+              <tr>
+                <th>Description</th><th>HSN</th><th class="align-right">Qty</th><th class="align-right">Rate</th>
+                <th class="align-right">Discount</th><th class="align-right">Taxable</th><th class="align-right">GST</th>
+                {% if object.is_intra_state %}<th class="align-right">CGST</th><th class="align-right">SGST</th>{% else %}<th class="align-right">IGST</th>{% endif %}
+                <th class="align-right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in lines %}
+                <tr>
+                  <td>{{ line.description }}</td>
+                  <td>{{ line.hsn_code }}</td>
+                  <td class="align-right">{{ line.quantity_display }}</td>
+                  <td class="align-right">{{ line.unit_price|rupees }}</td>
+                  <td class="align-right">{% if line.discount %}−{{ line.discount|rupees }}{% else %}—{% endif %}</td>
+                  <td class="align-right">{{ line.taxable_value|rupees }}</td>
+                  <td class="align-right">{{ line.gst_rate|floatformat:"-2" }}%</td>
+                  {% if object.is_intra_state %}<td class="align-right">{{ line.cgst|rupees }}</td><td class="align-right">{{ line.sgst|rupees }}</td>{% else %}<td class="align-right">{{ line.igst|rupees }}</td>{% endif %}
+                  <td class="align-right"><strong>{{ line.total|rupees }}</strong></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {% if not object.is_credit_note %}
+        <section class="card">
+          <h2 class="card__title">Credit notes</h2>
+          {% if credit_notes %}
+            <ul class="timeline">
+              {% for note in credit_notes %}
+                <li>
+                  <span class="timeline__dot timeline__dot--warning"></span>
+                  <div class="timeline__body">
+                    <p class="timeline__text"><strong><a href="{% url 'admin_panel:resource_detail' 'invoices' note.pk %}">{{ note.number }}</a></strong> · {{ note.grand_total|rupees }}</p>
+                    <p class="timeline__meta">{{ note.issue_date|date:"j M Y" }} · {{ note.reason }}</p>
+                  </div>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="muted">None issued against this invoice.</p>
+          {% endif %}
+          {% if can_credit and creditable %}
+            <form method="post" action="{{ credit_url }}" style="margin-top:12px">
+              {% csrf_token %}
+              <p class="card__note">{{ creditable|rupees }} can still be credited. A website order that is cancelled, returned or refunded gets its credit note automatically.</p>
+              <div class="field-grid">
+                {% include 'panel/partials/form_field.html' with field=credit_form.amount %}
+                {% include 'panel/partials/form_field.html' with field=credit_form.reason %}
+              </div>
+              <button type="submit" class="btn btn--subtle" data-loading="Issuing…"
+                      data-confirm="Issue a credit note against {{ object.number }}? It cannot be edited or deleted.">
+                {% panel_icon 'file' 15 %} Issue credit note
+              </button>
+            </form>
+          {% endif %}
+        </section>
+      {% endif %}
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2 class="card__title">{{ object.number }}</h2>
+        <dl class="totals">
+          <div><dt>Taxable value</dt><dd>{{ object.taxable_value|rupees }}</dd></div>
+          {% if object.is_intra_state %}
+            <div><dt>CGST</dt><dd>{{ object.cgst|rupees }}</dd></div>
+            <div><dt>SGST</dt><dd>{{ object.sgst|rupees }}</dd></div>
+          {% else %}
+            <div><dt>IGST</dt><dd>{{ object.igst|rupees }}</dd></div>
+          {% endif %}
+          {% if object.round_off %}<div><dt>Round-off</dt><dd>{{ object.round_off|rupees }}</dd></div>{% endif %}
+          <div class="totals__grand"><dt>{% if object.is_credit_note %}Credit amount{% else %}Grand total{% endif %}</dt><dd>{{ object.grand_total|rupees }}</dd></div>
+        </dl>
+        {% if object.discount %}<p class="card__note">Includes {{ object.discount|rupees }} of discounts.</p>{% endif %}
+        {% if object.payment_note %}<p class="card__note">{{ object.payment_note }}</p>{% endif %}
+      </section>
+
+      <section class="card">
+        <h2 class="card__title">Buyer</h2>
+        <dl class="datalist datalist--tight">
+          <div class="datalist__row"><dt>Name</dt><dd>{{ object.buyer_name }}</dd></div>
+          <div class="datalist__row"><dt>Phone</dt><dd>{{ object.buyer_phone|default:"—" }}</dd></div>
+          <div class="datalist__row"><dt>Email</dt><dd>{{ object.buyer_email|default:"—" }}</dd></div>
+          <div class="datalist__row"><dt>GSTIN</dt><dd>{{ object.buyer_gstin|default:"Unregistered (B2C)" }}</dd></div>
+          <div class="datalist__row"><dt>State</dt><dd>{{ object.buyer_state_display }}</dd></div>
+        </dl>
+        <address class="address">{{ object.buyer_address|linebreaksbr }}</address>
+      </section>
+
+      <section class="card">
+        <h2 class="card__title">Seller as printed</h2>
+        <p class="card__note">{{ object.seller.legal_name }} · GSTIN {{ object.seller.gstin }}<br>{{ object.seller.state }}</p>
+      </section>
+    </div>
+  </div>
+{% endblock %}

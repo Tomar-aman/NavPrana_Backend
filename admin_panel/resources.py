@@ -28,6 +28,8 @@ from contact.models import (
     Subscriber,
 )
 from coupon.models import Coupon, CouponUsage, TempCoupon, UserSpinLimit
+from invoicing.gst import STATE_CHOICES
+from invoicing.models import Invoice, InvoiceSettings, OfflineOrder
 from lab_report.models import LabReport
 from orders.couriers import COURIER_CHOICES
 from orders.models import Order
@@ -65,6 +67,7 @@ from .forms import (
     PanelSMTPSettingsForm,
     PanelUserForm,
 )
+from .billing_forms import OfflineOrderForm
 from .registry import BulkAction, DetailPanel, PanelResource, registry
 
 
@@ -288,6 +291,156 @@ registry.register(
 
 
 # ---------------------------------------------------------------------------
+# Billing & GST
+# ---------------------------------------------------------------------------
+
+OFFLINE_STATUS_TONES = {'draft': 'warning', 'confirmed': 'success', 'cancelled': 'neutral'}
+OFFLINE_PAYMENT_TONES = {'pending': 'warning', 'paid': 'success', 'refunded': 'neutral'}
+DOC_TYPE_TONES = {'invoice': 'success', 'credit_note': 'warning'}
+
+
+class OfflineOrderResource(PanelResource):
+    detail_template = 'panel/billing/offline_detail.html'
+    form_template = 'panel/billing/offline_form.html'
+
+    def object_title(self, obj):
+        return f'{obj.reference} · {obj.customer_name}'
+
+
+class InvoiceResource(PanelResource):
+    detail_template = 'panel/billing/invoice_detail.html'
+
+    def object_title(self, obj):
+        return f'{obj.get_doc_type_display()} {obj.number}'
+
+
+class InvoiceSettingsResource(PanelResource):
+    def base_queryset(self):
+        InvoiceSettings.load()
+        return InvoiceSettings.objects.all()
+
+    def object_title(self, obj):
+        return 'Invoice settings'
+
+
+registry.register(
+    OfflineOrderResource(
+        key='offline-orders',
+        model=OfflineOrder,
+        group='Billing & GST',
+        icon='basket',
+        label_plural='Offline Orders',
+        description='Shop, phone, WhatsApp and bulk sales made outside the website.',
+        # A draft can be thrown away; anything invoiced is cancelled instead,
+        # because a tax invoice can never be deleted.
+        can_delete=False,
+        columns=(
+            Column('id', 'Order', prefix='OFF-', is_link=True, sort_field='id'),
+            Column('customer_name', 'Customer', truncate=32),
+            Column('phone', 'Phone'),
+            Column('status', 'Status', kind='badge', tones=OFFLINE_STATUS_TONES),
+            Column('payment_status', 'Payment', kind='badge', tones=OFFLINE_PAYMENT_TONES),
+            Column('payment_mode', 'Mode', accessor=lambda o: o.get_payment_mode_display(), sort_field='payment_mode'),
+            Column('total_amount', 'Total', kind='currency'),
+            Column('created_at', 'Created', kind='datetime'),
+        ),
+        form_class=OfflineOrderForm,
+        search_fields=('id__exact_int', 'customer_name', 'phone', 'buyer_gstin', 'payment_reference'),
+        search_hint='OFF number, customer, phone or GSTIN',
+        filters=(
+            ChoiceFilter('status', 'Status', OfflineOrder.STATUS_CHOICES),
+            ChoiceFilter('payment_status', 'Payment', OfflineOrder.PAYMENT_STATUS_CHOICES),
+            ChoiceFilter('payment_mode', 'Payment mode', OfflineOrder._meta.get_field('payment_mode').choices),
+            DateRangeFilter('created', 'Created', field='created_at'),
+        ),
+        default_ordering='-created_at',
+        ordering_fields=('total_amount', 'created_at', 'id'),
+        help_text=(
+            'Saving creates a draft with no invoice number. The tax invoice is '
+            'issued when you press Generate invoice or mark the order paid.'
+        ),
+        empty_message='No offline orders yet.',
+    )
+)
+
+registry.register(
+    InvoiceResource(
+        key='invoices',
+        model=Invoice,
+        group='Billing & GST',
+        icon='file',
+        label_plural='Invoices',
+        description='Every tax invoice and credit note, website and offline.',
+        # Issued documents are legal records: they are created by the
+        # invoicing service and never edited or deleted by hand.
+        can_add=False,
+        can_edit=False,
+        can_delete=False,
+        columns=(
+            Column('number', 'Number', is_link=True),
+            Column('doc_type', 'Type', kind='badge', tones=DOC_TYPE_TONES),
+            Column('issue_date', 'Date', kind='date'),
+            Column('buyer_name', 'Buyer', truncate=30),
+            Column('buyer_gstin', 'GSTIN'),
+            Column('channel', 'Channel', accessor=lambda o: o.get_channel_display(), sort_field='channel'),
+            Column('place_of_supply', 'Place of supply', accessor=lambda o: o.place_of_supply_display,
+                   sort_field='place_of_supply'),
+            Column('total_tax', 'GST', kind='currency', sortable=False, accessor=lambda o: o.total_tax),
+            Column('grand_total', 'Total', kind='currency'),
+        ),
+        search_fields=('number', 'buyer_name', 'buyer_phone', 'buyer_gstin', 'source_reference'),
+        search_hint='Invoice number, buyer, phone, GSTIN or order',
+        filters=(
+            ChoiceFilter('doc_type', 'Type', Invoice.DOC_TYPE_CHOICES),
+            ChoiceFilter('channel', 'Channel', Invoice.CHANNEL_CHOICES),
+            ChoiceFilter('supply_type', 'Supply', Invoice.SUPPLY_CHOICES),
+            ChoiceFilter('place_of_supply', 'Place of supply', STATE_CHOICES),
+            DateRangeFilter('issued', 'Date', field='issue_date', is_datetime=False),
+        ),
+        default_ordering='-issue_date',
+        ordering_fields=('issue_date', 'grand_total', 'number'),
+        empty_message='No invoices have been issued yet.',
+    )
+)
+
+registry.register(
+    InvoiceSettingsResource(
+        key='invoice-settings',
+        model=InvoiceSettings,
+        group='Billing & GST',
+        icon='settings',
+        label='Invoice settings',
+        label_plural='Invoice Settings',
+        description='Seller details printed on every invoice, and the number prefixes.',
+        can_add=False,
+        can_delete=False,
+        can_export=False,
+        columns=(
+            Column('legal_name', 'Legal name', is_link=True),
+            Column('gstin', 'GSTIN'),
+            Column('invoice_prefix', 'Invoice prefix'),
+            Column('updated_at', 'Updated', kind='datetime'),
+        ),
+        default_ordering='pk',
+        form_fields=(
+            'legal_name', 'trade_name', 'gstin', 'address', 'state_code', 'email', 'phone',
+            'invoice_prefix', 'credit_note_prefix', 'signatory_name', 'footer_note',
+        ),
+        fieldsets=(
+            ('Seller', ('legal_name', 'trade_name', 'gstin', 'address', 'state_code', 'email', 'phone')),
+            ('Numbering', ('invoice_prefix', 'credit_note_prefix')),
+            ('Printed text', ('signatory_name', 'footer_note')),
+        ),
+        help_text=(
+            'Changes apply to documents issued from now on. Issued invoices keep '
+            'the details they were printed with. Changing a prefix starts a new '
+            'series name but never reuses a number.'
+        ),
+    )
+)
+
+
+# ---------------------------------------------------------------------------
 # Catalog
 # ---------------------------------------------------------------------------
 
@@ -347,13 +500,19 @@ registry.register(
             Column('description', 'Description', truncate=70, sortable=False),
             Column('product_count', 'Products', kind='number', sortable=False,
                    accessor=lambda obj: getattr(obj, 'product_count', 0)),
+            Column('hsn_code', 'HSN'),
+            Column('gst_rate', 'GST', suffix='%', accessor=lambda obj: f'{obj.gst_rate:g}'),
             Column('is_active', 'Active', kind='bool'),
             Column('created_at', 'Created', kind='date'),
         ),
         search_fields=('name', 'description'),
         filters=(BooleanFilter('is_active', 'Active'),),
         default_ordering='name',
-        form_fields=('name', 'description', 'is_active'),
+        form_fields=('name', 'description', 'is_active', 'hsn_code', 'gst_rate', 'prices_include_gst', 'uqc'),
+        fieldsets=(
+            ('Category', ('name', 'description', 'is_active')),
+            ('GST on invoices', ('hsn_code', 'gst_rate', 'prices_include_gst', 'uqc')),
+        ),
         bulk_actions=(
             BulkAction('activate', 'Activate', activate_records),
             BulkAction('deactivate', 'Deactivate', deactivate_records, tone='danger'),

@@ -204,8 +204,6 @@ class OfflineOrder(models.Model):
     )
     payment_reference = models.CharField(_('payment reference'), max_length=100, blank=True)
     paid_at = models.DateTimeField(_('paid at'), null=True, blank=True)
-    sale_date = models.DateField(_('sale date'), default=today_ist)
-
     extra_discount = models.DecimalField(
         _('extra discount (incl. GST)'), max_digits=10, decimal_places=2, default=Decimal('0.00'),
         validators=[MinValueValidator(Decimal('0'))],
@@ -229,9 +227,6 @@ class OfflineOrder(models.Model):
         verbose_name = _('offline order')
         verbose_name_plural = _('offline orders')
         ordering = ['-created_at']
-        permissions = [
-            ('issue_offline_invoice', 'Can issue invoices for offline orders'),
-        ]
 
     def __str__(self):
         return f'{self.reference} · {self.customer_name}'

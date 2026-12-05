@@ -1,0 +1,96 @@
+{% extends 'panel/base.html' %}
+{% load panel_tags %}
+
+{% block content %}
+  <form method="post" class="form-layout" novalidate data-dirty-guard>
+    {% csrf_token %}
+    <div class="form-main">
+      {% if form.non_field_errors or formset.non_form_errors %}
+        <div class="flash flash--error">
+          {% panel_icon 'alert' 17 %}
+          <div>
+            {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            {% for error in formset.non_form_errors %}<p>{{ error }}</p>{% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if resource.help_text %}
+        <p class="hint">{% panel_icon 'bell' 15 %} {{ resource.help_text }}</p>
+      {% endif %}
+
+      {% for title, fields in fieldsets %}
+        {% if forloop.counter == 3 %}
+          <section class="card card--flush">
+            <div class="card__head card__head--padded">
+              <h2 class="card__title">Products</h2>
+              <span class="muted">Price includes GST. Leave it empty to use the catalog price.</span>
+            </div>
+            {{ formset.management_form }}
+            <div class="table-wrap">
+              <table class="table table--compact">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th class="align-right">Qty</th>
+                    <th class="align-right">Price incl. GST</th>
+                    <th class="table__check">Remove</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in formset %}
+                    <tr>
+                      <td>
+                        {{ row.id }}{{ row.product }}
+                        {% for error in row.product.errors %}<p class="field__error">{% panel_icon 'alert' 14 %} {{ error }}</p>{% endfor %}
+                        {% if row.instance.pk and row.instance.price_changed %}
+                          <p class="field__help">Catalog price was {{ row.instance.catalog_price|rupees }}</p>
+                        {% endif %}
+                      </td>
+                      <td class="align-right">
+                        {{ row.quantity }}
+                        {% for error in row.quantity.errors %}<p class="field__error">{% panel_icon 'alert' 14 %} {{ error }}</p>{% endfor %}
+                      </td>
+                      <td class="align-right">
+                        {{ row.unit_price }}
+                        {% for error in row.unit_price.errors %}<p class="field__error">{% panel_icon 'alert' 14 %} {{ error }}</p>{% endfor %}
+                      </td>
+                      <td class="table__check">{% if row.instance.pk %}{{ row.DELETE }}{% endif %}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="card__foot">
+              <p class="card__note">Need more lines? Save, then edit the draft: three empty rows are offered each time.</p>
+            </div>
+          </section>
+        {% endif %}
+        <section class="card">
+          {% if title %}<h2 class="card__title">{{ title }}</h2>{% endif %}
+          <div class="field-grid">
+            {% for field in fields %}
+              {% include 'panel/partials/form_field.html' with field=field %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+    </div>
+
+    <aside class="form-side">
+      <div class="card card--sticky">
+        <h2 class="card__title">{% if is_create %}Save draft{% else %}Save changes{% endif %}</h2>
+        <p class="card__note">
+          A draft has no invoice number. After saving, check the totals on the next page and
+          press <strong>Generate invoice</strong>, or mark the order paid.
+        </p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary btn--block" data-loading="Saving…">
+            {% panel_icon 'check' 16 %} {% if is_create %}Save offline order{% else %}Save changes{% endif %}
+          </button>
+          <a class="btn btn--ghost btn--block" href="{{ cancel_url }}" data-dirty-ignore>Cancel</a>
+        </div>
+      </div>
+    </aside>
+  </form>
+{% endblock %}

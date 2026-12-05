@@ -3,11 +3,15 @@
 
 {% block page_actions %}
   <a class="btn btn--ghost" href="{{ list_url }}">{% panel_icon 'chevron-left' 15 %} Back</a>
-  {% if object.invoice %}
-    <a class="btn btn--subtle" href="{{ object.invoice.url }}" target="_blank" rel="noopener">
-      {% panel_icon 'file' 15 %} Invoice
+  {% for doc in tax_documents %}{% if not doc.is_credit_note %}
+    <a class="btn btn--subtle" href="{% url 'admin_panel:invoice_pdf' doc.pk %}" target="_blank" rel="noopener">
+      {% panel_icon 'file' 15 %} Invoice {{ doc.number }}
     </a>
-  {% endif %}
+  {% endif %}{% empty %}{% if object.invoice %}
+    <a class="btn btn--subtle" href="{{ object.invoice.url }}" target="_blank" rel="noopener">
+      {% panel_icon 'file' 15 %} Old invoice
+    </a>
+  {% endif %}{% endfor %}
   {% if can_edit %}<a class="btn btn--primary" href="{{ edit_url }}">{% panel_icon 'edit' 15 %} Edit order</a>{% endif %}
 {% endblock %}
 
@@ -167,6 +171,38 @@
           when the order was placed and do not follow later changes to
           System → Pricing Settings.
         </p>
+      </section>
+
+      <section class="card">
+        <h2 class="card__title">Tax documents</h2>
+        {% if tax_documents %}
+          <ul class="timeline">
+            {% for doc in tax_documents %}
+              <li>
+                <span class="timeline__dot timeline__dot--{% if doc.is_credit_note %}warning{% else %}success{% endif %}"></span>
+                <div class="timeline__body">
+                  <p class="timeline__text"><strong><a href="{% url 'admin_panel:resource_detail' 'invoices' doc.pk %}">{{ doc.number }}</a></strong> · {{ doc.get_doc_type_display }} · {{ doc.grand_total|rupees }}</p>
+                  <p class="timeline__meta">{{ doc.issue_date|date:"j M Y" }}{% if doc.reason %} · {{ doc.reason }}{% endif %}</p>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="card__note">
+            {% if object.invoice %}This order has an old-style invoice from before GST invoicing.
+            {% else %}No tax invoice yet. Paid orders get one automatically; COD orders when they ship.{% endif %}
+          </p>
+          {% if can_issue_invoice and object.status != 'failed' and object.status != 'cancelled' and object.status != 'returned' %}
+            <form method="post" action="{{ order_invoice_url }}">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit" class="btn btn--subtle btn--block" data-loading="Issuing…"
+                      data-confirm="Issue a GST invoice for order #{{ object.pk }} now? It takes the next number and cannot be edited.">
+                {% panel_icon 'file' 15 %} Generate invoice
+              </button>
+            </form>
+          {% endif %}
+        {% endif %}
       </section>
 
       <section class="card">

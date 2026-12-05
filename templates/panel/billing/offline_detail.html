@@ -1,0 +1,146 @@
+{% extends 'panel/base.html' %}
+{% load panel_tags %}
+
+{% block page_actions %}
+  <a class="btn btn--ghost" href="{{ list_url }}">{% panel_icon 'chevron-left' 15 %} Back</a>
+  {% if invoice %}
+    <a class="btn btn--subtle" href="{% url 'admin_panel:invoice_pdf' invoice.pk %}" target="_blank" rel="noopener">{% panel_icon 'file' 15 %} Invoice PDF</a>
+  {% endif %}
+  {% if can_edit_order %}<a class="btn btn--primary" href="{{ edit_url }}">{% panel_icon 'edit' 15 %} Edit draft</a>{% endif %}
+{% endblock %}
+
+{% block content %}
+  <div class="order-head">
+    <span class="badge badge--{% if object.status == 'confirmed' %}success{% elif object.status == 'draft' %}warning{% else %}neutral{% endif %} badge--lg">{{ object.get_status_display }}</span>
+    <span class="badge badge--{% if object.payment_status == 'paid' %}success{% elif object.payment_status == 'pending' %}warning{% else %}neutral{% endif %} badge--lg">Payment: {{ object.get_payment_status_display }}</span>
+    <span class="muted">Created {{ object.created_at|date:"j M Y, H:i" }}{% if object.created_by %} by {{ object.created_by.email }}{% endif %}</span>
+  </div>
+
+  <div class="order-grid">
+    <div class="stack">
+      <section class="card card--flush">
+        <div class="card__head card__head--padded"><h2 class="card__title">Products</h2></div>
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead><tr><th>Product</th><th class="align-right">Price incl. GST</th><th class="align-right">Qty</th><th class="align-right">Amount</th></tr></thead>
+            <tbody>
+              {% for item in items %}
+                <tr>
+                  <td><span class="cell-title">{{ item.product.name }}</span>{% if item.product.size %}<span class="muted"> · {{ item.product.size }}</span>{% endif %}
+                    {% if item.price_changed %}<p class="field__help">Catalog {{ item.catalog_price|rupees }}</p>{% endif %}</td>
+                  <td class="align-right">{{ item.unit_price|rupees }}</td>
+                  <td class="align-right">{{ item.quantity }}</td>
+                  <td class="align-right"><strong>{{ item.line_total|rupees }}</strong></td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="4" class="muted">No products on this order.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card__title">Tax documents</h2>
+        {% if documents %}
+          <ul class="timeline">
+            {% for doc in documents %}
+              <li>
+                <span class="timeline__dot timeline__dot--{% if doc.is_credit_note %}warning{% else %}success{% endif %}"></span>
+                <div class="timeline__body">
+                  <p class="timeline__text"><strong><a href="{% url 'admin_panel:resource_detail' 'invoices' doc.pk %}">{{ doc.number }}</a></strong> · {{ doc.get_doc_type_display }} · {{ doc.grand_total|rupees }}</p>
+                  <p class="timeline__meta">{{ doc.issue_date|date:"j M Y" }}{% if doc.reason %} · {{ doc.reason }}{% endif %}</p>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        {% elif preview %}
+          <p class="card__note">No invoice yet. This is what it will show:</p>
+          <dl class="totals">
+            <div><dt>Taxable value</dt><dd>{{ preview.taxable_value|rupees }}</dd></div>
+            {% if preview.intra_state %}
+              <div><dt>CGST</dt><dd>{{ preview.cgst|rupees }}</dd></div>
+              <div><dt>SGST</dt><dd>{{ preview.sgst|rupees }}</dd></div>
+            {% else %}
+              <div><dt>IGST</dt><dd>{{ preview.igst|rupees }}</dd></div>
+            {% endif %}
+            {% if preview.round_off %}<div><dt>Round-off</dt><dd>{{ preview.round_off|rupees }}</dd></div>{% endif %}
+            <div class="totals__grand"><dt>Invoice total</dt><dd>{{ preview.grand_total|rupees }}</dd></div>
+          </dl>
+        {% elif preview_error %}
+          <p class="timeline__error">{% panel_icon 'alert' 13 %} {{ preview_error }}</p>
+        {% else %}
+          <p class="muted">No tax documents.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2 class="card__title">Summary</h2>
+        <dl class="totals">
+          <div><dt>Items</dt><dd>{{ object.subtotal|rupees }}</dd></div>
+          {% if object.extra_discount %}<div><dt>Extra discount</dt><dd class="totals__minus">−{{ object.extra_discount|rupees }}</dd></div>{% endif %}
+          {% if object.delivery_charge %}<div><dt>Delivery</dt><dd>{{ object.delivery_charge|rupees }}</dd></div>{% endif %}
+          <div class="totals__grand"><dt>Total</dt><dd>{{ object.total_amount|rupees }}</dd></div>
+        </dl>
+        <p class="card__note">{{ object.get_payment_mode_display }}{% if object.payment_reference %} · {{ object.payment_reference }}{% endif %}{% if object.paid_at %} · paid {{ object.paid_at|date:"j M Y" }}{% endif %}</p>
+      </section>
+
+      {% if object.status != 'cancelled' %}
+        <section class="card">
+          <h2 class="card__title">Actions</h2>
+          {% if not invoice and can_issue %}
+            <form method="post" action="{{ invoice_url }}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn--primary btn--block" data-loading="Issuing…"
+                      data-confirm="Issue the tax invoice for {{ object.reference }}? It takes the next number and cannot be edited afterwards.">
+                {% panel_icon 'file' 15 %} Generate invoice
+              </button>
+            </form>
+          {% endif %}
+          {% if object.payment_status != 'paid' %}
+            <form method="post" action="{{ paid_url }}" class="stack" style="margin-top:12px">
+              {% csrf_token %}
+              <div class="field-grid">
+                {% include 'panel/partials/form_field.html' with field=paid_form.payment_mode %}
+                {% include 'panel/partials/form_field.html' with field=paid_form.payment_reference %}
+              </div>
+              <button type="submit" class="btn btn--subtle btn--block" data-loading="Saving…"
+                      data-confirm="Mark {{ object.reference }} paid?{% if not invoice %} This also issues the invoice.{% endif %}">
+                {% panel_icon 'check' 15 %} Mark paid{% if not invoice %} and invoice{% endif %}
+              </button>
+            </form>
+          {% endif %}
+          <form method="post" action="{{ cancel_url }}" style="margin-top:12px">
+            {% csrf_token %}
+            <button type="submit" class="btn btn--danger-ghost btn--block" data-loading="Cancelling…"
+                    data-confirm="Cancel {{ object.reference }}?{% if invoice %} A credit note for the full invoice will be issued.{% endif %}">
+              {% panel_icon 'x' 15 %} Cancel order
+            </button>
+          </form>
+        </section>
+      {% endif %}
+
+      <section class="card">
+        <h2 class="card__title">Customer</h2>
+        <dl class="datalist datalist--tight">
+          <div class="datalist__row"><dt>Name</dt><dd>{{ object.customer_name }}</dd></div>
+          <div class="datalist__row"><dt>Phone</dt><dd>{{ object.phone }}</dd></div>
+          <div class="datalist__row"><dt>Email</dt><dd>{{ object.email|default:"—" }}</dd></div>
+          <div class="datalist__row"><dt>GSTIN</dt><dd>{{ object.buyer_gstin|default:"Unregistered (B2C)" }}</dd></div>
+          {% if object.customer %}<div class="datalist__row"><dt>Website account</dt><dd>{{ object.customer.email|default:object.customer.phone_number }}</dd></div>{% endif %}
+        </dl>
+        <address class="address">
+          {{ object.address_line1 }}<br>
+          {% if object.address_line2 %}{{ object.address_line2 }}<br>{% endif %}
+          {{ object.city }}, {{ object.state_display }} {{ object.postal_code }}
+        </address>
+      </section>
+
+      {% if object.notes %}
+        <section class="card"><h2 class="card__title">Internal notes</h2><p class="notes">{{ object.notes|linebreaksbr }}</p></section>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

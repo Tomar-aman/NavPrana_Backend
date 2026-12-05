@@ -18,6 +18,7 @@ from .registry import registry
 #: Sidebar order. Groups absent from the registry are skipped automatically.
 GROUP_ORDER = (
     'Commerce',
+    'Billing & GST',
     'Catalog',
     'Customers',
     'Marketing',
@@ -103,6 +104,20 @@ def build_navigation(user, active_key: str = '') -> List[NavGroup]:
                 badge=Conversation.objects.filter(unread_count__gt=0).count() or None,
             ),
         )
+
+    # The GST report is a page, not a resource; it sits with the invoices.
+    if user.has_perm('invoicing.view_invoice'):
+        billing = next((g for g in groups if g.title == 'Billing & GST'), None)
+        if billing is not None:
+            billing.items.append(
+                NavItem(
+                    label='GST Report',
+                    url=reverse('admin_panel:gst_report'),
+                    icon='chart',
+                    key='gst-report',
+                    is_active=active_key == 'gst-report',
+                )
+            )
 
     # The activity log reads ``django.contrib.admin.LogEntry``, which every
     # staff member may inspect but only superusers can prune.

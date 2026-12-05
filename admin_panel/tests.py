@@ -756,12 +756,13 @@ class AuditTrailTests(TestCase):
         self.client.force_login(self.superuser)
         resource = registry.get('categories')
 
-        self.client.post(resource.url('add'), {'name': 'Audited', 'description': '', 'is_active': 'on'})
+        gst = {'hsn_code': '04059020', 'gst_rate': '5.00', 'prices_include_gst': 'on', 'uqc': 'NOS'}
+        self.client.post(resource.url('add'), {'name': 'Audited', 'description': '', 'is_active': 'on', **gst})
         category = Category.objects.get(name='Audited')
         self.assertTrue(LogEntry.objects.filter(object_id=category.pk, action_flag=ADDITION).exists())
 
         self.client.post(resource.url('edit', category.pk),
-                         {'name': 'Audited v2', 'description': 'x', 'is_active': 'on'})
+                         {'name': 'Audited v2', 'description': 'x', 'is_active': 'on', **gst})
         self.assertTrue(LogEntry.objects.filter(object_id=category.pk, action_flag=CHANGE).exists())
 
         self.client.post(resource.url('delete', category.pk))

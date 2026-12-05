@@ -34,6 +34,20 @@ urlpatterns = [
          name='order_payment_method'),
     path('orders/<int:pk>/email/', views.OrderEmailSendView.as_view(), name='order_email'),
 
+    # Billing & GST. Declared before the generic routes so offline-orders/new/
+    # and /edit/ use the order-with-lines form rather than the generic one.
+    path('offline-orders/new/', views.OfflineOrderCreateView.as_view(),
+         {'resource': 'offline-orders'}, name='offline_order_add'),
+    path('offline-orders/<int:pk>/edit/', views.OfflineOrderUpdateView.as_view(),
+         {'resource': 'offline-orders'}, name='offline_order_edit'),
+    path('offline-orders/<int:pk>/invoice/', views.OfflineOrderInvoiceView.as_view(), name='offline_order_invoice'),
+    path('offline-orders/<int:pk>/paid/', views.OfflineOrderPaidView.as_view(), name='offline_order_paid'),
+    path('offline-orders/<int:pk>/cancel/', views.OfflineOrderCancelView.as_view(), name='offline_order_cancel'),
+    path('invoices/<int:pk>/pdf/', views.InvoicePdfView.as_view(), name='invoice_pdf'),
+    path('invoices/<int:pk>/credit-note/', views.CreditNoteCreateView.as_view(), name='invoice_credit_note'),
+    path('orders/<int:pk>/invoice/', views.OrderInvoiceIssueView.as_view(), name='order_invoice'),
+    path('gst-report/', views.GstReportView.as_view(), name='gst_report'),
+
     # User-specific action
     path('users/<int:pk>/set-password/', views.UserSetPasswordView.as_view(), name='user_set_password'),
 

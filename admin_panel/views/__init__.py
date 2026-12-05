@@ -17,6 +17,19 @@ from .crud import (
     ResourceUpdateView,
     SingletonListView,
 )
+from .billing import (
+    CreditNoteCreateView,
+    GstReportView,
+    InvoiceDetailView,
+    InvoicePdfView,
+    OfflineOrderCancelView,
+    OfflineOrderCreateView,
+    OfflineOrderDetailView,
+    OfflineOrderInvoiceView,
+    OfflineOrderPaidView,
+    OfflineOrderUpdateView,
+    OrderInvoiceIssueView,
+)
 from .dashboard import DashboardView
 from .orders import (
     OrderDetailView,
@@ -33,12 +46,15 @@ from .whatsapp import WhatsAppInboxView, WhatsAppMediaView, WhatsAppReplyView
 #: has to import views (which import resources).
 DETAIL_VIEW_OVERRIDES = {
     'orders': OrderDetailView,
+    'offline-orders': OfflineOrderDetailView,
+    'invoices': InvoiceDetailView,
 }
 
 #: Resources whose list page is not a list. Same reasoning as above.
 LIST_VIEW_OVERRIDES = {
     'pricing': SingletonListView,
     'order-emails': SingletonListView,
+    'invoice-settings': SingletonListView,
 }
 
 

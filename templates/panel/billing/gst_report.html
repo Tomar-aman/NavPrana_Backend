@@ -1,0 +1,86 @@
+{% extends 'panel/base.html' %}
+{% load panel_tags %}
+
+{% block page_actions %}
+  <form method="get" class="status-actions">
+    <label class="sr-only" for="month">Month</label>
+    <input class="field-input" type="month" id="month" name="month" value="{{ month_value }}">
+    <button type="submit" class="btn btn--subtle">{% panel_icon 'filter' 15 %} Show</button>
+    <a class="btn btn--primary" href="?month={{ month_value }}&download=1">{% panel_icon 'download' 15 %} Download Excel</a>
+  </form>
+{% endblock %}
+
+{% block content %}
+  {% with t=summary.totals %}
+  <section class="card">
+    <h2 class="card__title">{{ month_label }}</h2>
+    <dl class="totals">
+      <div><dt>Invoices issued</dt><dd>{{ t.invoice_count }} · {{ t.invoice_value|rupees }}</dd></div>
+      <div><dt>Credit notes issued</dt><dd>{{ t.credit_count }} · −{{ t.credit_value|rupees }}</dd></div>
+      <div><dt>Net taxable value</dt><dd>{{ t.taxable|rupees }}</dd></div>
+      <div><dt>Net IGST</dt><dd>{{ t.igst|rupees }}</dd></div>
+      <div><dt>Net CGST</dt><dd>{{ t.cgst|rupees }}</dd></div>
+      <div><dt>Net SGST</dt><dd>{{ t.sgst|rupees }}</dd></div>
+      <div class="totals__grand"><dt>Net GST</dt><dd>{{ t.tax|rupees }}</dd></div>
+    </dl>
+    <p class="card__note">Built from issued invoices and credit notes only. The Excel file has one sheet per GSTR-1 table (b2b, b2cs, cdnr, hsn, docs). Credit notes to unregistered buyers are already netted into b2cs.</p>
+  </section>
+  {% endwith %}
+
+  <section class="card card--flush">
+    <div class="card__head card__head--padded"><h2 class="card__title">B2CS: unregistered buyers by state and rate</h2></div>
+    <div class="table-wrap">
+      <table class="table table--compact">
+        <thead><tr><th>Place of supply</th><th>Supply</th><th class="align-right">Rate</th><th class="align-right">Taxable</th><th class="align-right">IGST</th><th class="align-right">CGST</th><th class="align-right">SGST</th></tr></thead>
+        <tbody>
+          {% for row in summary.b2cs %}
+            <tr><td>{{ row.pos }}</td><td>{{ row.type }}</td><td class="align-right">{{ row.rate|floatformat:"-2" }}%</td><td class="align-right">{{ row.taxable|rupees }}</td><td class="align-right">{{ row.igst|rupees }}</td><td class="align-right">{{ row.cgst|rupees }}</td><td class="align-right">{{ row.sgst|rupees }}</td></tr>
+          {% empty %}
+            <tr><td colspan="7" class="muted">No B2C sales this month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card card--flush">
+    <div class="card__head card__head--padded"><h2 class="card__title">B2B: invoices to registered buyers</h2></div>
+    <div class="table-wrap">
+      <table class="table table--compact">
+        <thead><tr><th>GSTIN</th><th>Buyer</th><th>Invoice</th><th>Date</th><th class="align-right">Rate</th><th class="align-right">Taxable</th><th class="align-right">IGST</th><th class="align-right">CGST</th><th class="align-right">SGST</th></tr></thead>
+        <tbody>
+          {% for row in summary.b2b %}
+            <tr><td>{{ row.gstin }}</td><td>{{ row.name }}</td><td>{{ row.number }}</td><td>{{ row.date|date:"j M" }}</td><td class="align-right">{{ row.rate|floatformat:"-2" }}%</td><td class="align-right">{{ row.taxable|rupees }}</td><td class="align-right">{{ row.igst|rupees }}</td><td class="align-right">{{ row.cgst|rupees }}</td><td class="align-right">{{ row.sgst|rupees }}</td></tr>
+          {% empty %}
+            <tr><td colspan="9" class="muted">No B2B invoices this month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card card--flush">
+    <div class="card__head card__head--padded"><h2 class="card__title">HSN summary</h2></div>
+    <div class="table-wrap">
+      <table class="table table--compact">
+        <thead><tr><th>HSN</th><th>UQC</th><th class="align-right">Qty</th><th class="align-right">Rate</th><th class="align-right">Value</th><th class="align-right">Taxable</th><th class="align-right">IGST</th><th class="align-right">CGST</th><th class="align-right">SGST</th></tr></thead>
+        <tbody>
+          {% for row in summary.hsn %}
+            <tr><td>{{ row.hsn }}</td><td>{{ row.uqc }}</td><td class="align-right">{{ row.qty|floatformat:"-2" }}</td><td class="align-right">{{ row.rate|floatformat:"-2" }}%</td><td class="align-right">{{ row.value|rupees }}</td><td class="align-right">{{ row.taxable|rupees }}</td><td class="align-right">{{ row.igst|rupees }}</td><td class="align-right">{{ row.cgst|rupees }}</td><td class="align-right">{{ row.sgst|rupees }}</td></tr>
+          {% empty %}
+            <tr><td colspan="9" class="muted">Nothing issued this month.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="card__title">Documents issued</h2>
+    {% for row in summary.docs %}
+      <p class="card__note"><strong>{{ row.nature }}</strong>: {{ row.from }} to {{ row.to }} · {{ row.total }} issued · {{ row.cancelled }} cancelled</p>
+    {% empty %}
+      <p class="muted">No documents this month.</p>
+    {% endfor %}
+  </section>
+{% endblock %}

@@ -43,7 +43,8 @@ To grant limited access without handing out superuser: create the user, tick
 | Area | Contents |
 |---|---|
 | Dashboard | Revenue, orders, awaiting fulfilment, customers, AOV, failed payments; revenue/orders trend, order-status donut, payment-method split, best sellers, new-customer trend, latest orders, low stock, recent activity |
-| Commerce | Orders (bespoke detail page), Transactions, Active Carts |
+| Commerce | Orders (bespoke detail page, tax documents card), Transactions, Active Carts |
+| Billing & GST | Offline Orders (draft → Generate invoice / Mark paid → cancel with credit note), Invoices and credit notes (read-only, PDF, partial credit notes), Invoice Settings (seller details, number prefixes), GST Report (monthly GSTR-1 Excel) |
 | Catalog | Products, Categories, Product Reviews, Lab Reports |
 | Customers | Users, Addresses, OTPs, Newsletter Subscribers |
 | Marketing | Coupons, Coupon Redemptions, Spin-Wheel Coupons, Spin Limits |
@@ -122,7 +123,17 @@ row instead of listing it.
   be added or edited there, the list has no CSV export, and the section is
   behind `users.view_otp` — a working code is a working credential.
 * **Orders cannot be created by hand.** They come from checkout, together with
-  a cart, coupon and payment session.
+  a cart, coupon and payment session. Sales made outside the website are
+  **Offline Orders**, a separate table in Billing & GST.
+* **Invoices are never edited or deleted.** `invoicing.services` issues every
+  tax invoice and credit note: numbers run per financial year with no gaps
+  (`NP/26-27/000001`, `CN/26-27/000001`), every printed figure is copied onto
+  the invoice row, and corrections are credit notes. Website orders are
+  invoiced automatically when paid (COD: when shipped) and credited when
+  cancelled, returned or refunded; offline orders only when staff press
+  Generate invoice or Mark paid. Issuing needs `invoicing.add_invoice`.
+* **GST comes from the category.** HSN, rate, whether prices include GST and
+  the GSTR-1 unit are set on each product category.
 * **Filters are built from data, not just choices.** Most orders carry
   `payment_method='cashfree'`, a value absent from `PAYMENT_METHOD_CHOICES`;
   the filter reads the distinct values in the table.

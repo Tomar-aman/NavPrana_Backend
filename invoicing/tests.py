@@ -315,3 +315,136 @@ class PdfAndDownloadTests(InvoiceFixtureMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['invoice_number'], invoice.number)
         self.assertIn('/invoices/download/', response.data['invoice_url'])
+
+
+class PanelBillingTests(InvoiceFixtureMixin, TestCase):
+    """The Billing & GST section of /panel/, end to end."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser('root@example.com', 'pw-Str0ng!123')
+        cls.viewer = User.objects.create_user('viewer@example.com', 'pw-Str0ng!123')
+        cls.viewer.is_active = True  # create_user leaves accounts inactive until verified
+        cls.viewer.is_staff = True
+        cls.viewer.save()
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def offline_payload(self, **extra):
+        data = {
+            'customer_name': 'Gupta Provision Store', 'phone': '9826012345', 'email': '',
+            'buyer_gstin': '', 'address_line1': '14 Sadar Bazaar', 'address_line2': '', 'city': 'Gwalior',
+            'state_code': '23', 'postal_code': '474001', 'payment_mode': 'upi', 'payment_reference': '',
+            'extra_discount': '0', 'delivery_charge': '0', 'notes': '',
+            'items-TOTAL_FORMS': '3', 'items-INITIAL_FORMS': '0', 'items-MIN_NUM_FORMS': '0',
+            'items-MAX_NUM_FORMS': '1000',
+            'items-0-product': str(self.p1.pk), 'items-0-quantity': '10', 'items-0-unit_price': '1350',
+            'items-1-product': str(self.p2.pk), 'items-1-quantity': '6', 'items-1-unit_price': '',
+            'items-2-product': '', 'items-2-quantity': '', 'items-2-unit_price': '',
+        }
+        data.update(extra)
+        return data
+
+    def create_offline(self, **extra):
+        response = self.client.post(reverse('admin_panel:offline_order_add'), self.offline_payload(**extra))
+        self.assertEqual(response.status_code, 302, getattr(response, 'context', None) and response.context.get('form').errors)
+        return OfflineOrder.objects.latest('pk')
+
+    def test_pages_render(self):
+        for url in (
+            reverse('admin_panel:resource_list', args=['offline-orders']),
+            reverse('admin_panel:offline_order_add'),
+            reverse('admin_panel:resource_list', args=['invoices']),
+            reverse('admin_panel:gst_report'),
+            reverse('admin_panel:resource_edit', args=['categories', self.category.pk]),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        self.assertContains(self.client.get(reverse('admin_panel:resource_edit', args=['categories', self.category.pk])), 'name="hsn_code"')
+        settings_page = self.client.get(reverse('admin_panel:resource_list', args=['invoice-settings']), follow=True)
+        self.assertContains(settings_page, 'name="gstin"')
+
+    def test_offline_order_draft_then_invoice(self):
+        offline = self.create_offline()
+        self.assertEqual(offline.status, 'draft')
+        self.assertEqual(offline.items.count(), 2)
+        self.assertEqual(offline.items.get(product=self.p2).unit_price, D('799.00'))  # catalog default
+        self.assertEqual(offline.total_amount, D('18294'))
+        self.assertFalse(Invoice.objects.exists())
+
+        detail = self.client.get(reverse('admin_panel:resource_detail', args=['offline-orders', offline.pk]))
+        self.assertContains(detail, 'Generate invoice')
+        self.assertContains(detail, 'Invoice total')
+
+        self.client.post(reverse('admin_panel:offline_order_invoice', args=[offline.pk]))
+        invoice = offline.invoices.get()
+        self.assertEqual(invoice.grand_total, D('18294.00'))
+        self.assertEqual(invoice.issued_by, self.admin)
+
+        # Invoiced: the draft editor is closed.
+        self.assertEqual(self.client.get(reverse('admin_panel:offline_order_edit', args=[offline.pk])).status_code, 403)
+
+        page = self.client.get(reverse('admin_panel:resource_detail', args=['invoices', invoice.pk]))
+        self.assertContains(page, invoice.number)
+        pdf = self.client.get(reverse('admin_panel:invoice_pdf', args=[invoice.pk]))
+        self.assertEqual(pdf['Content-Type'], 'application/pdf')
+
+    def test_mark_paid_issues_the_invoice(self):
+        offline = self.create_offline(payment_mode='credit')
+        self.client.post(reverse('admin_panel:offline_order_paid', args=[offline.pk]),
+                         {'payment_mode': 'bank_transfer', 'payment_reference': 'NEFT123'})
+        offline.refresh_from_db()
+        self.assertEqual(offline.payment_status, 'paid')
+        self.assertEqual(offline.payment_mode, 'bank_transfer')
+        self.assertIn('NEFT123', offline.invoices.get().payment_note)
+
+    def test_cancel_invoiced_offline_order_issues_credit_note(self):
+        offline = self.create_offline()
+        self.client.post(reverse('admin_panel:offline_order_invoice', args=[offline.pk]))
+        self.client.post(reverse('admin_panel:offline_order_cancel', args=[offline.pk]))
+        offline.refresh_from_db()
+        self.assertEqual(offline.status, 'cancelled')
+        note = Invoice.objects.credit_notes().get()
+        self.assertEqual(note.grand_total, offline.invoices.invoices().get().grand_total)
+
+    def test_partial_credit_note_from_invoice_page(self):
+        offline = self.create_offline()
+        self.client.post(reverse('admin_panel:offline_order_invoice', args=[offline.pk]))
+        invoice = offline.invoices.get()
+        self.client.post(reverse('admin_panel:invoice_credit_note', args=[invoice.pk]),
+                         {'amount': '1350', 'reason': 'One jar damaged'})
+        self.assertEqual(invoice.credit_notes.get().grand_total, D('1350.00'))
+
+    def test_invalid_gstin_is_rejected(self):
+        response = self.client.post(reverse('admin_panel:offline_order_add'),
+                                    self.offline_payload(buyer_gstin='23ABCDE1234F1Z0'))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(OfflineOrder.objects.exists())
+
+    def test_website_order_generate_invoice_button(self):
+        order = self.make_order(method='cod', status='accepted')
+        page = self.client.get(reverse('admin_panel:resource_detail', args=['orders', order.pk]))
+        self.assertContains(page, 'Generate invoice')
+        self.client.post(reverse('admin_panel:order_invoice', args=[order.pk]))
+        self.assertTrue(Invoice.objects.filter(order=order).exists())
+
+    def test_gst_report_download(self):
+        offline = self.create_offline(buyer_gstin='27AAPFU0939F1ZV', state_code='27')
+        invoice = issue_offline_invoice(offline)
+        issue_order_invoice(self.make_order(payment_status='paid'))
+        month = invoice.issue_date.strftime('%Y-%m')
+        page = self.client.get(reverse('admin_panel:gst_report'), {'month': month})
+        self.assertContains(page, '27AAPFU0939F1ZV')
+        self.assertContains(page, '23-Madhya Pradesh')
+        xlsx = self.client.get(reverse('admin_panel:gst_report'), {'month': month, 'download': '1'})
+        self.assertEqual(xlsx.status_code, 200)
+        self.assertTrue(xlsx.content.startswith(b'PK'))
+
+    def test_staff_without_permission_is_refused(self):
+        self.client.force_login(self.viewer)
+        offline = OfflineOrder.objects.create(customer_name='x', phone='1', address_line1='x', city='x',
+                                              state_code='23', postal_code='1')
+        self.assertEqual(self.client.get(reverse('admin_panel:gst_report')).status_code, 403)
+        self.assertEqual(self.client.post(reverse('admin_panel:offline_order_invoice', args=[offline.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('admin_panel:offline_order_add')).status_code, 403)
