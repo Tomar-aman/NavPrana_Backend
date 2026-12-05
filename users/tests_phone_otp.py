@@ -189,13 +189,15 @@ class PhoneVerificationTests(PhoneOTPTestCase):
         self.assertEqual(res.status_code, 409)
         self.send_mock.assert_not_called()
 
-    def test_profile_phone_change_clears_verification(self):
+    def test_profile_cannot_change_the_phone_number(self):
+        # A number only changes through the WhatsApp code, never a plain PATCH.
         self.verify('9876543210')
 
         self.client.patch('/api/v1/user/profile/', {'phone_number': '9123456780'}, format='json')
 
         self.user.refresh_from_db()
-        self.assertFalse(self.user.phone_verified)
+        self.assertTrue(self.user.phone_number.endswith('9876543210'))
+        self.assertTrue(self.user.phone_verified)
 
 
 class CODGateTests(PhoneOTPTestCase):

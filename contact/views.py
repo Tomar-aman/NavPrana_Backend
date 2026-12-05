@@ -1,3 +1,4 @@
+from rest_framework.throttling import ScopedRateThrottle
 from django.db.models import Prefetch
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
@@ -8,6 +9,8 @@ from contact.models import FAQCategory, SendUsQuery, PhoneNumber, Email, Address
 
 
 class SendUsQueryView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'forms'
     serializer_class = SendUsQuerySerializer
     permission_classes = [AllowAny]
     def post(self, request):
@@ -65,6 +68,8 @@ class SocialMediaLinkListView(GenericAPIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
     
 class SubscriberView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'forms'
     serializer_class = SubscriberSerializer
     permission_classes = [AllowAny]
 

@@ -1,3 +1,4 @@
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.generics import ListAPIView, RetrieveAPIView, GenericAPIView
 from rest_framework.permissions import AllowAny
 from rest_framework.filters import SearchFilter, OrderingFilter
@@ -28,6 +29,8 @@ class ProductDetailView(RetrieveAPIView):
 
 
 class ProductReviewCreateView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'forms'
     serializer_class = ProductReviewSerializer
 
     def post(self, request, *args, **kwargs):

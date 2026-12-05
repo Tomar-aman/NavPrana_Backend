@@ -31,11 +31,11 @@ DEBUG = config('DEBUG', default=False, cast=bool)
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='', cast=Csv())
 
-CORS_ALLOWED_ORIGINS= config("CORS_ALLOWED_ORIGINS", default="*", cast=Csv())
+CORS_ALLOWED_ORIGINS= config("CORS_ALLOWED_ORIGINS", default="", cast=Csv())
 
 CORS_ALLOW_ALL_ORIGINS = config("CORS_ALLOW_ALL_ORIGINS", default=False, cast=bool)
 
-CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="*", cast=Csv())
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
 
 
 PORT = config('DJANGO_PORT', default=1921, cast=int)
@@ -208,7 +208,9 @@ DEFAULT_FROM_EMAIL = config("DJANGO_DEFAULT_FROM_EMAIL")
 # JWT settings
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': config('JWT_ACCESS_TOKEN_LIFETIME', default=timedelta(days=10)),  # 1 hour
-    'REFRESH_TOKEN_LIFETIME': config('JWT_REFRESH_TOKEN_LIFETIME', default=timedelta(days=1)),  # 24 hours
+    # Longer than the access token, or a refresh token is useless. The access
+    # token stays long until the storefront refreshes tokens; then cut it to ~1h.
+    'REFRESH_TOKEN_LIFETIME': config('JWT_REFRESH_TOKEN_LIFETIME', default=timedelta(days=30)),
     'ROTATE_REFRESH_TOKENS': config('JWT_ROTATE_REFRESH_TOKENS', default=True, cast=bool),
     'BLACKLIST_AFTER_ROTATION': config('JWT_BLACKLIST_AFTER_ROTATION', default=True, cast=bool),
     'ALGORITHM': config('JWT_ALGORITHM', default='HS256'),
@@ -236,10 +238,47 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "rest_framework.schemas.coreapi.AutoSchema",
     "EXCEPTION_HANDLER": "drf_standardized_errors.handler.exception_handler",
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
+    # Only the endpoints that guess, send or spend something are limited
+    # (each view sets throttle_scope). No global anonymous limit: the
+    # storefront's server-side rendering reaches the API from one address.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": config("THROTTLE_AUTH", default="10/min"),
+        "otp": config("THROTTLE_OTP", default="5/min"),
+        "coupon": config("THROTTLE_COUPON", default="20/min"),
+        "forms": config("THROTTLE_FORMS", default="5/min"),
+    },
+    # Proxies in front of Django (nginx = 1). Client IPs for rate limits are
+    # read from X-Forwarded-For past this many hops; 0 when nothing is in front.
+    "NUM_PROXIES": config("DRF_NUM_PROXIES", default=1, cast=int),
 }
+
+# The test suite makes dozens of sign-ins a second; rate limits have their
+# own test (orders/test_hardening.py) that turns them back on.
+import sys as _sys
+if _sys.argv[1:2] == ['test']:
+    REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
+        scope: "10000/min" for scope in REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
+    }
+
+# Shared cache for rate limits across workers. Set CACHE_URL (e.g.
+# redis://127.0.0.1:6379/1) in production; the default is per-process memory.
+if config("CACHE_URL", default=""):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": config("CACHE_URL"),
+        }
+    }
 
 # DRF Standardized errors
 DRF_STANDARDIZED_ERRORS = {"EXCEPTION_FORMATTER_CLASS": "config.handler.CustomExceptionFormatter"}
+
+API_DOCS_ENABLED = config("API_DOCS_ENABLED", default=False, cast=bool)
+
+# Social login: tokens are only accepted when issued to these apps.
+GOOGLE_CLIENT_ID = config("GOOGLE_CLIENT_ID", default="")
+FACEBOOK_APP_ID = config("FACEBOOK_APP_ID", default="")
+FACEBOOK_APP_SECRET = config("FACEBOOK_APP_SECRET", default="")
 
 # Cashfree Settings
 CASHFREE_APP_ID = config('CASHFREE_APP_ID')

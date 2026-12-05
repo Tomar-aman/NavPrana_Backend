@@ -41,10 +41,14 @@ schema_view = get_schema_view(
    permission_classes=(permissions.AllowAny,),
 )
 
-urlpatterns = [
+# API docs map every endpoint; only served in development or when switched on.
+API_DOCS = [
     path('swagger<format>/', schema_view.without_ui(cache_timeout=0), name='schema-json'),
     path('swagger/', schema_view.with_ui('swagger', cache_timeout=0), name='schema-swagger-ui'),
     path('redoc/', schema_view.with_ui('redoc', cache_timeout=0), name='schema-redoc'),
+]
+
+urlpatterns = [
     # Custom staff admin panel. Mounted on its own prefix so /admin/ (Django's
     # own admin, still in active use) and the /api/ routes are untouched.
     path('panel/', include('admin_panel.urls')),
@@ -55,6 +59,9 @@ urlpatterns = [
     path("api/whatsapp/webhook/", WhatsAppWebhookView.as_view(), name="whatsapp_webhook"),
     path("invoices/download/<str:token>/", SignedInvoiceDownloadView.as_view(), name="invoice_download"),
 ]
+
+if settings.DEBUG or getattr(settings, 'API_DOCS_ENABLED', False):
+    urlpatterns = API_DOCS + urlpatterns
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

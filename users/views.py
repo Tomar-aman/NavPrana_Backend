@@ -1,3 +1,4 @@
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -14,6 +15,8 @@ from django.db.models import Q
 from users.tasks import send_welcome_email, send_otp_email
 
 class SignupView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
     serializer_class = SignupSerializer
 
@@ -33,6 +36,8 @@ class SignupView(GenericAPIView):
     
 
 class ResendOTPView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     permission_classes = [AllowAny]
     serializer_class = ResendOTPSerializer
 
@@ -45,6 +50,8 @@ class ResendOTPView(GenericAPIView):
 
 
 class OTPVerifyView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     permission_classes = [AllowAny]
     serializer_class = OTPVerificationSerializer
 
@@ -63,6 +70,8 @@ class OTPVerifyView(GenericAPIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
 class LoginView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
     serializer_class = LoginSerializer
 
@@ -91,6 +100,8 @@ class ForgotpasswordOTPView(GenericAPIView):
          {"email": "…"}          → code by email
          {"phone_number": "…"}   → code on WhatsApp
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     permission_classes = [AllowAny]
     authentication_classes = []
     serializer_class = ForgotPasswordOTPSerializer
@@ -123,6 +134,8 @@ class ForgotPasswordOTPVerifyView(GenericAPIView):
 
     Answers with {"uid", "token"}, which forgot-password-reset/ requires.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     permission_classes = [AllowAny]
     authentication_classes = []
     serializer_class = ForgotPasswordOtpVerifySerializer
@@ -157,6 +170,8 @@ class ForgotPasswordOTPVerifyView(GenericAPIView):
         }, status=status.HTTP_200_OK)
 
 class ForgotPasswordResetView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     permission_classes = [AllowAny]
     authentication_classes = []
     serializer_class = ForgotPasswordResetSerializer
@@ -172,6 +187,8 @@ class GoogleLoginView(GenericAPIView):
     """
     Google Login View
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     serializer_class = GoogleAuthSerializer
     permission_classes = [AllowAny]
 
@@ -201,6 +218,8 @@ class FacebookLoginView(GenericAPIView):
     """
     Facebook Login View
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     serializer_class = FacebookAuthSerializer
     permission_classes = [AllowAny]
 
@@ -245,6 +264,8 @@ class ProfileView(GenericAPIView):
 
 class SendEmailVerificationView(GenericAPIView):
     """Email the signed-in user a code to verify their address (profile page)."""
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
 
     # Matches the resend countdown on the frontend.
     RESEND_COOLDOWN_SECONDS = 60
@@ -274,6 +295,8 @@ class SendEmailVerificationView(GenericAPIView):
 
 
 class VerifyEmailView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     serializer_class = EmailVerificationOTPSerializer
 
     def post(self, request, *args, **kwargs):
@@ -290,6 +313,8 @@ class ChangePasswordView(GenericAPIView):
     """
     View for changing the password of the authenticated user.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
     serializer_class = ChangePasswordSerializer
     
     def post(self, request, *args, **kwargs):
@@ -376,6 +401,8 @@ class GuestCheckoutView(GenericAPIView):
     registered account, we refuse and ask the customer to log in — otherwise
     anyone could take over an account by typing its email address.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
     authentication_classes = []
     serializer_class = GuestCheckoutSerializer
@@ -499,6 +526,8 @@ class PhoneVerificationSendView(GenericAPIView):
     Sending one lets a customer without a number (Google sign-up) or with a
     wrong one fix it at checkout; it is only saved once the code checks out.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
 
     def post(self, request, *args, **kwargs):
         user = request.user
@@ -521,6 +550,8 @@ class PhoneVerificationConfirmView(GenericAPIView):
     """
     POST /api/v1/user/phone-verification/verify/   {"phone_number": "…", "otp": "123456"}
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp'
 
     def post(self, request, *args, **kwargs):
         user = request.user
@@ -565,6 +596,8 @@ class OTPLoginSendView(GenericAPIView):
     Works whether or not the number has an account, so the response never
     reveals which numbers are registered.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -588,6 +621,8 @@ class OTPLoginVerifyView(GenericAPIView):
     the account is created when the same code comes back with a name. Email is
     optional: without one the customer simply gets no order mail.
     """
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
     permission_classes = [AllowAny]
     authentication_classes = []
 

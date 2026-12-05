@@ -1,3 +1,4 @@
+import secrets
 import random
 from datetime import timedelta
 
@@ -241,6 +242,8 @@ class OTP(models.Model):
         from django.utils import timezone
         return timezone.now() > self.expires_at if self.expires_at else True
 
+    ATTEMPT_WINDOW_MINUTES = 30
+
     @classmethod
     def issue_for(cls, user, ttl_minutes=10):
         """
@@ -260,13 +263,20 @@ class OTP(models.Model):
                 user=user
             ).order_by('-created_at').first()
             send_count = previous.send_count + 1 if previous else 1
+            # Wrong guesses survive a resend for half an hour. Otherwise every
+            # resend handed out five fresh guesses and the cap meant nothing.
+            recent = previous and previous.created_at >= timezone.now() - timedelta(
+                minutes=cls.ATTEMPT_WINDOW_MINUTES)
+            attempt_count = previous.attempt_count if recent else 0
 
             cls.objects.filter(user=user).delete()
             return cls.objects.create(
                 user=user,
-                otp_code=str(random.randint(100000, 999999)),
+                # secrets, not random: random's output can be predicted.
+                otp_code=f'{secrets.randbelow(900000) + 100000}',
                 expires_at=timezone.now() + timedelta(minutes=ttl_minutes),
                 send_count=send_count,
+                attempt_count=attempt_count,
             )
 
     @classmethod

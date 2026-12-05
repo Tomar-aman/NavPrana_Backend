@@ -26,7 +26,8 @@ class ProductReviewMediaSerializer(serializers.ModelSerializer):
 
 class ProductReviewSerializer(serializers.ModelSerializer):
     media = ProductReviewMediaSerializer(many=True, read_only=True)
-    user_email = serializers.SerializerMethodField()
+    # A display name, never the email: reviews are public.
+    user_name = serializers.SerializerMethodField()
     
     # For creating review with media files
     # Accepts a list of files in the request
@@ -47,12 +48,46 @@ class ProductReviewSerializer(serializers.ModelSerializer):
             'media',
             'media_files',
             'created_at',
-            'user_email',
+            'user_name',
         )
-        read_only_fields = ('id', 'created_at', 'user_email')
+        read_only_fields = ('id', 'created_at', 'user_name')
 
-    def get_user_email(self, obj):
-        return obj.user.email
+    def get_user_name(self, obj):
+        first = (obj.user.first_name or '').strip()
+        last = (obj.user.last_name or '').strip()
+        if not first:
+            return 'Verified Customer'
+        return f'{first} {last[0]}.' if last else first
+
+    MAX_MEDIA_FILES = 5
+    IMAGE_TYPES = ('.jpg', '.jpeg', '.png', '.webp')
+    VIDEO_TYPES = ('.mp4', '.mov', '.webm')
+    MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    MAX_VIDEO_BYTES = 50 * 1024 * 1024
+
+    def validate_media_files(self, files):
+        """Only real images and short videos, and not too many of them."""
+        if len(files) > self.MAX_MEDIA_FILES:
+            raise serializers.ValidationError(f'Attach at most {self.MAX_MEDIA_FILES} files.')
+        for upload in files:
+            name = upload.name.lower()
+            if name.endswith(self.IMAGE_TYPES):
+                if upload.size > self.MAX_IMAGE_BYTES:
+                    raise serializers.ValidationError(f'{upload.name}: images can be up to 5 MB.')
+                # Open it: a renamed HTML or script file is not an image.
+                from PIL import Image
+                try:
+                    Image.open(upload).verify()
+                except Exception:
+                    raise serializers.ValidationError(f'{upload.name} is not a valid image.')
+                upload.seek(0)
+            elif name.endswith(self.VIDEO_TYPES):
+                if upload.size > self.MAX_VIDEO_BYTES:
+                    raise serializers.ValidationError(f'{upload.name}: videos can be up to 50 MB.')
+            else:
+                raise serializers.ValidationError(
+                    f'{upload.name}: only JPG, PNG, WEBP images or MP4, MOV, WEBM videos.')
+        return files
 
 
     def validate(self, attrs):

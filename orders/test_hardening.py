@@ -170,3 +170,73 @@ class GuestCheckoutTests(HardeningFixture, TestCase):
         self.assertEqual(response.status_code, 200)
         victim = User.objects.get(phone_number='9811111111')
         self.assertEqual(victim.email, 'ravi@example.com')
+
+
+class RateLimitTests(HardeningFixture, TestCase):
+    def test_login_attempts_are_rate_limited(self):
+        from django.core.cache import cache
+        from rest_framework.throttling import ScopedRateThrottle
+        cache.clear()
+        rates = dict(ScopedRateThrottle.THROTTLE_RATES, auth='3/min')
+        with mock.patch.object(ScopedRateThrottle, 'THROTTLE_RATES', rates):
+            client = APIClient()
+            codes = [client.post('/api/v1/user/login/', {'email': 'buyer@example.com', 'password': 'wrong'},
+                                 format='json').status_code for _ in range(4)]
+        cache.clear()
+        self.assertNotEqual(codes[0], 429)
+        self.assertEqual(codes[-1], 429)
+
+
+class AccountSecurityTests(HardeningFixture, TestCase):
+    def test_resend_does_not_reset_wrong_guesses(self):
+        from users.models import OTP
+        otp = OTP.issue_for(self.user)
+        OTP.objects.filter(pk=otp.pk).update(attempt_count=5)
+        fresh = OTP.issue_for(self.user)
+        self.assertEqual(fresh.attempt_count, 5)
+        self.assertEqual(len(fresh.otp_code), 6)
+
+    def test_reviews_show_a_name_not_an_email(self):
+        from product.models import ProductReview
+        from product.serializers import ProductReviewSerializer
+        User.objects.filter(pk=self.user.pk).update(last_name='Sharma')
+        self.user.refresh_from_db()
+        review = ProductReview.objects.create(user=self.user, product=self.litre, rating=5, review='Great')
+        data = ProductReviewSerializer(review).data
+        self.assertNotIn('user_email', data)
+        self.assertEqual(data['user_name'], 'Asha S.')
+        self.assertNotIn('buyer@example.com', str(data))
+
+    def test_review_upload_must_be_a_real_image(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from product.serializers import ProductReviewSerializer
+        fake = SimpleUploadedFile('photo.jpg', b'<script>alert(1)</script>', content_type='image/jpeg')
+        serializer = ProductReviewSerializer()
+        from rest_framework.exceptions import ValidationError
+        with self.assertRaises(ValidationError):
+            serializer.validate_media_files([fake])
+
+    def test_unverified_google_email_is_refused(self):
+        from users.serializers import GoogleAuthSerializer
+        userinfo = mock.Mock(status_code=200)
+        userinfo.json.return_value = {'email': 'buyer@example.com', 'email_verified': False, 'sub': '1'}
+        with mock.patch('users.serializers.requests.get', return_value=userinfo):
+            serializer = GoogleAuthSerializer(data={'token': 't'})
+            self.assertFalse(serializer.is_valid())
+
+    def test_google_token_for_another_app_is_refused(self):
+        from django.test import override_settings
+        from users.serializers import GoogleAuthSerializer
+        userinfo = mock.Mock(status_code=200)
+        userinfo.json.return_value = {'email': 'buyer@example.com', 'email_verified': True, 'sub': '1'}
+        tokeninfo = mock.Mock(status_code=200)
+        tokeninfo.json.return_value = {'aud': 'someone-else', 'azp': 'someone-else'}
+        with override_settings(GOOGLE_CLIENT_ID='ours'), \
+                mock.patch('users.serializers.requests.get', side_effect=[userinfo, tokeninfo]):
+            self.assertFalse(GoogleAuthSerializer(data={'token': 't'}).is_valid())
+
+    def test_facebook_login_is_off_without_app_credentials(self):
+        from users.serializers import FacebookAuthSerializer
+        with mock.patch('users.serializers.requests.get') as get:
+            self.assertFalse(FacebookAuthSerializer(data={'token': 't'}).is_valid())
+            get.assert_not_called()

@@ -3,6 +3,7 @@ from users.models import User, OTP, UserAddress
 from users.tasks import send_otp_email
 import requests
 from django.core.files.base import ContentFile
+from django.conf import settings
 
 class SignupSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=True, min_length=8)
@@ -146,7 +147,9 @@ class UserDetailsSerializer(serializers.ModelSerializer):
         # This serializer also backs the profile PATCH. Without these a
         # customer could mark their own email verified, or change the email
         # and keep the verified flag from the old address.
-        read_only_fields = ['is_active', 'email_verified', 'phone_verified']
+        # phone_number too: a number is only ever added through the WhatsApp
+        # code (phone-verification), or anyone could claim someone else's.
+        read_only_fields = ['is_active', 'email_verified', 'phone_verified', 'phone_number']
 
     def validate_email(self, value):
         value = (value or '').strip().lower() or None
@@ -155,20 +158,12 @@ class UserDetailsSerializer(serializers.ModelSerializer):
         return value
 
     def update(self, instance, validated_data):
-        from users.phone_otp import normalize_phone
-
         # An email can be added to an account that has none (OTP sign-up
         # leaves it optional), but not changed once set: it is what password
         # login and order mail go to, and it may already be verified.
         if instance.email:
             validated_data.pop('email', None)
 
-        # Verification belongs to the number, not the account. A new number
-        # has to be proved again before it can place a COD order.
-        if 'phone_number' in validated_data and (
-            normalize_phone(validated_data['phone_number']) != normalize_phone(instance.phone_number)
-        ):
-            instance.phone_verified = False
         return super().update(instance, validated_data)
 
 
@@ -342,7 +337,23 @@ class GoogleAuthSerializer(serializers.Serializer):
             if response.status_code != 200:
                 raise serializers.ValidationError("Invalid Google access token")
 
+            # The token must have been issued to *our* Google client. Any other
+            # app's token for the same person would otherwise sign in here.
+            client_id = getattr(settings, 'GOOGLE_CLIENT_ID', '')
+            if client_id:
+                info = requests.get(
+                    "https://oauth2.googleapis.com/tokeninfo",
+                    params={"access_token": token}, timeout=10,
+                )
+                audience = info.json() if info.status_code == 200 else {}
+                if client_id not in (audience.get("aud"), audience.get("azp")):
+                    raise serializers.ValidationError("Invalid Google access token")
+
             user_info = response.json()
+            # An unverified Google email must not unlock the account that
+            # already uses that address.
+            if str(user_info.get("email_verified")).lower() != "true":
+                raise serializers.ValidationError("Your Google email is not verified.")
             email = user_info.get("email")
             name = user_info.get("name", "")
             google_id = user_info.get("sub")
@@ -399,6 +410,21 @@ class FacebookAuthSerializer(serializers.Serializer):
             raise serializers.ValidationError("Token is required.")
 
         try:
+            # Only tokens issued to our own Facebook app count. Without the app
+            # configured there is no way to check that, so the login is off.
+            app_id = getattr(settings, 'FACEBOOK_APP_ID', '')
+            app_secret = getattr(settings, 'FACEBOOK_APP_SECRET', '')
+            if not (app_id and app_secret):
+                raise serializers.ValidationError("Facebook login is not available.")
+            debug = requests.get(
+                "https://graph.facebook.com/debug_token",
+                params={"input_token": token, "access_token": f"{app_id}|{app_secret}"},
+                timeout=10,
+            )
+            token_data = (debug.json() or {}).get("data", {}) if debug.status_code == 200 else {}
+            if not token_data.get("is_valid") or str(token_data.get("app_id")) != str(app_id):
+                raise serializers.ValidationError("Invalid Facebook access token")
+
             # Step 1: Call Facebook Graph API using the access token
             response = requests.get(
                 "https://graph.facebook.com/me",

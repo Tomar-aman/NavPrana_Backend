@@ -1,3 +1,4 @@
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework import status, permissions
 from rest_framework.response import Response
 from rest_framework.generics import GenericAPIView
@@ -12,6 +13,8 @@ from .models import Coupon, CouponUsage, TempCoupon, UserSpinLimit
 from .serializers import ApplyCouponSerializer
 
 class ApplyCouponView(GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'coupon'
     serializer_class = ApplyCouponSerializer
 
     def post(self, request):
@@ -171,6 +174,8 @@ class SpinWheelCheckView(APIView):
 
 
 class SpinWheelSpinView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'coupon'
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
