@@ -61,6 +61,14 @@ class ApplyCouponView(GenericAPIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            # Same rules as checkout (pending orders, coupon owner), so the
+            # cart never accepts a code the order will then refuse.
+            from .validation import CouponRejected, check_coupon
+            try:
+                check_coupon(coupon, user, order_total)
+            except CouponRejected as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
             # Calculate discount
             if coupon.percent > 0:
                 discount = (order_total * coupon.percent) / 100

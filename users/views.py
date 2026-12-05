@@ -463,6 +463,9 @@ class GuestCheckoutView(GenericAPIView):
                     'state': data['state'],
                     'postal_code': data['postal_code'],
                     'country': data.get('country') or 'India',
+                    # What was typed reaches the courier even when the account
+                    # holds another number (or none, if another guest has it).
+                    'phone': phone if phone != user.phone_number else '',
                 }
                 address, _created = UserAddress.objects.get_or_create(
                     user=user, **address_fields, defaults={'is_default': True}

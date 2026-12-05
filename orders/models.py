@@ -495,7 +495,9 @@ class Order(models.Model):
         if coupon_code:
             coupon_code = coupon_code.upper().strip()
             try:
-                applied_coupon = Coupon.objects.get(coupon_code=coupon_code)
+                # Locked: two checkouts with the same coupon take turns, so
+                # both cannot pass a limit that has room for only one.
+                applied_coupon = Coupon.objects.select_for_update().get(coupon_code=coupon_code)
                 check_coupon(applied_coupon, user, total_amount)
             except Coupon.DoesNotExist:
                 from coupon.models import TempCoupon

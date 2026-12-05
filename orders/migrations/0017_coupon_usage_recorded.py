@@ -19,11 +19,16 @@ class Migration(migrations.Migration):
 
 
 def mark_already_counted(apps, schema_editor):
-    # Orders before this change had their coupon counted when paid (or never,
-    # for COD). Treat every existing order with a coupon as counted, so
-    # nothing is counted a second time.
+    # Before this change a coupon was counted when the order was paid, and
+    # COD orders were never counted. Paid (or since refunded) orders are
+    # already counted; COD orders are marked so a late count does not appear
+    # out of nowhere. Prepaid orders still awaiting payment stay unmarked, so
+    # they are counted if they are paid.
+    from django.db.models import Q
     Order = apps.get_model('orders', 'Order')
-    Order.objects.exclude(coupon=None).update(coupon_usage_recorded=True)
+    Order.objects.exclude(coupon=None).filter(
+        Q(payment_status__in=('paid', 'refunded')) | Q(payment_method='cod')
+    ).update(coupon_usage_recorded=True)
 
 
 Migration.operations.append(migrations.RunPython(mark_already_counted, migrations.RunPython.noop))

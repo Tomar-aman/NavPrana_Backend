@@ -210,7 +210,7 @@
         <dl class="datalist datalist--tight">
           <div class="datalist__row"><dt>Name</dt><dd>{{ object.user.first_name }} {{ object.user.last_name }}</dd></div>
           <div class="datalist__row"><dt>Email</dt><dd>{{ object.user.email|default:"—" }}</dd></div>
-          <div class="datalist__row"><dt>Phone</dt><dd>{{ object.user.phone_number|default:"—" }}</dd></div>
+          <div class="datalist__row"><dt>Phone</dt><dd>{% if object.address.phone %}{{ object.address.phone }} <span class="muted">(delivery)</span>{% else %}{{ object.user.phone_number|default:"—" }}{% endif %}</dd></div>
         </dl>
         {% if object.address %}
           <h3 class="card__subtitle">Shipping address</h3>

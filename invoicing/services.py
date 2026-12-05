@@ -268,7 +268,7 @@ def _order_buyer(order):
     name = f'{user.first_name} {user.last_name}'.strip() or user.email or user.phone_number or f'Customer #{user.pk}'
     return {
         'name': name,
-        'phone': str(user.phone_number or ''),
+        'phone': str(address.phone or user.phone_number or ''),
         'email': user.email or '',
         'gstin': '',
         'address': '\n'.join(part for part in lines if part),

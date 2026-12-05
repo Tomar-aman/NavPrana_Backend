@@ -188,13 +188,18 @@ class RateLimitTests(HardeningFixture, TestCase):
 
 
 class AccountSecurityTests(HardeningFixture, TestCase):
-    def test_resend_does_not_reset_wrong_guesses(self):
+    def test_resend_unlocks_but_sends_are_capped(self):
+        from rest_framework.exceptions import Throttled
         from users.models import OTP
         otp = OTP.issue_for(self.user)
         OTP.objects.filter(pk=otp.pk).update(attempt_count=5)
         fresh = OTP.issue_for(self.user)
-        self.assertEqual(fresh.attempt_count, 5)
+        self.assertEqual(fresh.attempt_count, 0)  # a new code is usable again
         self.assertEqual(len(fresh.otp_code), 6)
+        for _ in range(OTP.MAX_SENDS_PER_WINDOW - 2):
+            OTP.issue_for(self.user)
+        with self.assertRaises(Throttled):
+            OTP.issue_for(self.user)
 
     def test_reviews_show_a_name_not_an_email(self):
         from product.models import ProductReview
@@ -240,3 +245,79 @@ class AccountSecurityTests(HardeningFixture, TestCase):
         with mock.patch('users.serializers.requests.get') as get:
             self.assertFalse(FacebookAuthSerializer(data={'token': 't'}).is_valid())
             get.assert_not_called()
+
+
+class ReviewFollowUpTests(HardeningFixture, TestCase):
+    GUEST = '/api/v1/user/guest-checkout/'
+
+    def guest(self, **fields):
+        data = dict(first_name='Ravi', email='ravi@example.com', phone_number='9811111111',
+                    address_line1='5 Park St', city='Indore', state='Madhya Pradesh', postal_code='452001')
+        data.update(fields)
+        return APIClient().post(self.GUEST, data, format='json')
+
+    def test_guest_whose_phone_is_on_another_guest_can_still_pay(self):
+        self.guest()
+        response = self.guest(email='ravi.new@example.com')
+        user = User.objects.get(email='ravi.new@example.com')
+        self.assertIsNone(user.phone_number)
+        address = UserAddress.objects.get(pk=response.data['address_id'])
+        self.assertEqual(address.phone, '9811111111')
+        from transactions.cashfree_views import _delivery_phone
+        self.assertEqual(_delivery_phone(user, address.pk), '9811111111')
+
+    def test_returning_guest_with_a_new_phone_keeps_account_number(self):
+        self.guest()
+        response = self.guest(phone_number='9822222222', address_line1='7 Lake Rd')
+        user = User.objects.get(email='ravi@example.com')
+        self.assertEqual(user.phone_number, '9811111111')  # never rewritten from a form
+        self.assertEqual(UserAddress.objects.get(pk=response.data['address_id']).phone, '9822222222')
+
+    def test_pending_prepaid_orders_hold_the_coupon(self):
+        Coupon.objects.create(coupon_code='ONCE', amount=D('100'), max_use=5, uses_per_user=1)
+        self.place(coupon='ONCE')  # unpaid, not counted yet
+        with self.assertRaises(ValueError):
+            self.place(coupon='ONCE')
+
+    def test_abandoned_payment_releases_the_coupon_after_a_while(self):
+        Coupon.objects.create(coupon_code='ONCE', amount=D('100'), max_use=5, uses_per_user=1)
+        first = self.place(coupon='ONCE')
+        Order.objects.filter(pk=first.pk).update(created_at=timezone.now() - timedelta(minutes=30))
+        self.assertIsNotNone(self.place(coupon='ONCE'))
+
+    def test_won_coupon_belongs_to_its_winner(self):
+        TempCoupon.objects.create(coupon_code='SPIN-AB12', user=self.user, amount=D('50'),
+                                  end_date=timezone.localdate() + timedelta(days=3))
+        self.place(coupon='SPIN-AB12')  # converts it to a Coupon row
+        thief = make_user('thief@example.com')
+        addr = UserAddress.objects.create(user=thief, address_line1='x', city='x', state='Delhi',
+                                          postal_code='1', country='India')
+        with self.assertRaises(ValueError):
+            Order.create_order(thief, addr.pk, [{'product_id': self.litre.pk, 'quantity': 1}],
+                               coupon_code='SPIN-AB12')
+
+    def test_refund_retry_reuses_the_same_refund_id(self):
+        from transactions.models import TransactionLog
+        staff = make_user('staff@example.com', is_staff=True)
+        order = self.place()
+        TransactionLog.objects.create(user=self.user, order=order, payment_method='cashfree',
+                                      amount=order.final_amount, status='success',
+                                      transaction_order_id=order.order_number, payment_details={})
+        client = APIClient()
+        client.force_authenticate(staff)
+        ids = []
+
+        def fake_refund(self_, order_id, refund_amount, refund_id, refund_note=''):
+            ids.append(refund_id)
+            return {'success': False, 'error': 'timeout'}
+
+        with mock.patch('transactions.cashfree_views.CashfreePaymentService.refund_payment', fake_refund), \
+                mock.patch('transactions.cashfree_views.CashfreePaymentService.__init__', return_value=None):
+            for _ in range(2):
+                client.post('/api/v1/transaction/cashfree/refund/',
+                            {'order_id': order.order_number, 'refund_amount': '500'}, format='json')
+            other = client.post('/api/v1/transaction/cashfree/refund/',
+                                {'order_id': order.order_number, 'refund_amount': '200'}, format='json')
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(ids[0], ids[1])
+        self.assertEqual(other.status_code, 409)

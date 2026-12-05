@@ -62,7 +62,7 @@ class ProductReviewSerializer(serializers.ModelSerializer):
     MAX_MEDIA_FILES = 5
     IMAGE_TYPES = ('.jpg', '.jpeg', '.png', '.webp')
     VIDEO_TYPES = ('.mp4', '.mov', '.webm')
-    MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    MAX_IMAGE_BYTES = 10 * 1024 * 1024  # phone photos are often 5-8 MB
     MAX_VIDEO_BYTES = 50 * 1024 * 1024
 
     def validate_media_files(self, files):
@@ -73,7 +73,7 @@ class ProductReviewSerializer(serializers.ModelSerializer):
             name = upload.name.lower()
             if name.endswith(self.IMAGE_TYPES):
                 if upload.size > self.MAX_IMAGE_BYTES:
-                    raise serializers.ValidationError(f'{upload.name}: images can be up to 5 MB.')
+                    raise serializers.ValidationError(f'{upload.name}: images can be up to 10 MB.')
                 # Open it: a renamed HTML or script file is not an image.
                 from PIL import Image
                 try:

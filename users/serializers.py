@@ -515,7 +515,8 @@ class UserAddressSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserAddress
         fields = [
-            'id', 'user', 'address_line1', 'address_line2', 'city', 'state', 'state_code', 'postal_code', 'country', 'is_default'
+            'id', 'user', 'address_line1', 'address_line2', 'city', 'state', 'state_code', 'postal_code', 'country', 'is_default',
+            'phone',
         ]
         read_only_fields = ['user', 'state_code']
 

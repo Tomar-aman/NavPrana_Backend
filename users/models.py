@@ -156,6 +156,9 @@ class UserAddress(models.Model):
         max_length=100,
         help_text=_('Country of the address')
     )
+    # The number to call for this delivery when it differs from the account's
+    # (guest checkout: the account's own number is never changed from a form).
+    phone = models.CharField(_('delivery phone'), max_length=18, blank=True, default='')
     is_default = models.BooleanField(
         _('is default'),
         default=False,
@@ -242,7 +245,8 @@ class OTP(models.Model):
         from django.utils import timezone
         return timezone.now() > self.expires_at if self.expires_at else True
 
-    ATTEMPT_WINDOW_MINUTES = 30
+    SEND_WINDOW_MINUTES = 30
+    MAX_SENDS_PER_WINDOW = 5
 
     @classmethod
     def issue_for(cls, user, ttl_minutes=10):
@@ -262,12 +266,15 @@ class OTP(models.Model):
             previous = cls.objects.select_for_update().filter(
                 user=user
             ).order_by('-created_at').first()
-            send_count = previous.send_count + 1 if previous else 1
-            # Wrong guesses survive a resend for half an hour. Otherwise every
-            # resend handed out five fresh guesses and the cap meant nothing.
+            # Each new code gets fresh guesses (the old ones die with the old
+            # code), so the brake is on how many codes can be sent: at most
+            # MAX_SENDS_PER_WINDOW in half an hour, on top of the IP rate limit.
             recent = previous and previous.created_at >= timezone.now() - timedelta(
-                minutes=cls.ATTEMPT_WINDOW_MINUTES)
-            attempt_count = previous.attempt_count if recent else 0
+                minutes=cls.SEND_WINDOW_MINUTES)
+            send_count = previous.send_count + 1 if recent else 1
+            if send_count > cls.MAX_SENDS_PER_WINDOW:
+                from rest_framework.exceptions import Throttled
+                raise Throttled(detail='Too many codes requested. Please try again in a little while.')
 
             cls.objects.filter(user=user).delete()
             return cls.objects.create(
@@ -276,7 +283,6 @@ class OTP(models.Model):
                 otp_code=f'{secrets.randbelow(900000) + 100000}',
                 expires_at=timezone.now() + timedelta(minutes=ttl_minutes),
                 send_count=send_count,
-                attempt_count=attempt_count,
             )
 
     @classmethod

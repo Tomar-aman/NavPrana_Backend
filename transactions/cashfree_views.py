@@ -75,7 +75,7 @@ class CashfreeCreateOrderAndPaymentView(APIView):
 
         # The courier needs a phone. Email is optional since OTP sign-up; order
         # mail is simply skipped for an account without one.
-        if not user.phone_number:
+        if not user.phone_number and not _delivery_phone(user, request.data.get('address_id')):
             return Response({
                 'success': False,
                 'error': 'Please add your phone number before proceeding'
@@ -149,7 +149,7 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 # Prepare customer details
                 customer_details = {
                     'customer_id': str(user.id),
-                    'customer_phone': str(user.phone_number),
+                    'customer_phone': str(user.phone_number or _delivery_phone(user, order.address_id)),
                     'customer_email': user.email,
                     'customer_name': user.get_full_name() or user.first_name
                 }
@@ -233,6 +233,14 @@ class CashfreeCreateOrderAndPaymentView(APIView):
                 'success': False,
                 'error': 'An error occurred while creating the order'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def _delivery_phone(user, address_id):
+    """The phone saved on the chosen address (guest checkouts), if any."""
+    if not address_id:
+        return ''
+    from users.models import UserAddress
+    return (UserAddress.objects.filter(user=user, pk=address_id).values_list('phone', flat=True).first() or '')
 
 
 class CashfreePaymentStatusView(APIView):
@@ -414,10 +422,30 @@ class CashfreeRefundView(APIView):
             # Initialize Cashfree service
             cashfree_service = CashfreePaymentService()
             
-            # Generate refund ID
-            # Unique per attempt: a timestamp of the payment made every refund
-            # of one order share an id, which Cashfree rejects.
-            refund_id = f"RF{transaction_log.order.order_number}{secrets.token_hex(3).upper()}"
+            # One refund id per refund, written down before Cashfree is called.
+            # A retry after a timeout, or a second click, reuses it, and
+            # Cashfree refuses a refund id it has already seen: no double refund.
+            with db_transaction.atomic():
+                locked = TransactionLog.objects.select_for_update().get(pk=transaction_log.pk)
+                if locked.status != 'success':
+                    return Response({'success': False, 'error': 'Payment already refunded'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                details = locked.payment_details or {}
+                pending = details.get('pending_refund')
+                if pending and Decimal(pending['amount']) != refund_amount:
+                    return Response({
+                        'success': False,
+                        'error': f"A refund of Rs {pending['amount']} is already in progress for this "
+                                 f"payment ({pending['id']}). Retry with the same amount.",
+                    }, status=status.HTTP_409_CONFLICT)
+                if pending:
+                    refund_id = pending['id']
+                else:
+                    refund_id = f"RF{transaction_log.order.order_number}{secrets.token_hex(3).upper()}"
+                    details['pending_refund'] = {'id': refund_id, 'amount': str(refund_amount)}
+                    locked.payment_details = details
+                    locked.save(update_fields=['payment_details'])
+                transaction_log = locked
             
             # Initiate refund
             refund_result = cashfree_service.refund_payment(
@@ -436,10 +464,17 @@ class CashfreeRefundView(APIView):
             # Credit note for exactly the refunded amount, before the order is
             # marked refunded (which would otherwise reverse the whole invoice).
             # The refund webhook later finds it by refund id and does not repeat it.
+            # The money has gone back already, so nothing here may stop the
+            # refund being recorded. If this fails, the refund webhook tries
+            # again; failing that, the order hook credits the invoice in full
+            # and staff adjust it from the panel.
             from transactions.cashfree_webhook import CashfreeWebhookView
-            CashfreeWebhookView._credit_refund(
-                transaction_log.order, {'refund_id': refund_id, 'refund_amount': str(refund_amount)}
-            )
+            try:
+                CashfreeWebhookView._credit_refund(
+                    transaction_log.order, {'refund_id': refund_id, 'refund_amount': str(refund_amount)}
+                )
+            except Exception:
+                logger.exception('Credit note for refund %s failed', refund_id)
 
             # Mark transaction as refunded
             transaction_log.mark_as_refunded(refund_result.get('cf_refund_id'))
